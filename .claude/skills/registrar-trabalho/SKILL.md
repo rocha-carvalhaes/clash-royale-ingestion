@@ -36,6 +36,22 @@ Labels (só use as que existem; a combinação com `type` já diz o resto):
 5. **Ao concluir**: comente o resultado (o que mudou, arquivos principais, impacto em dados ou schema, como validar) e feche com `state: closed` e `state_reason: completed`. Marque os itens do checklist no corpo. Trabalho abandonado fecha como `not_planned`; duplicada, como `duplicate` com `duplicate_of`.
 6. **Na resposta final ao usuário**, diga em uma linha quais issues foram criadas, comentadas ou fechadas, com o número.
 
+## Roteamento entre repositórios
+
+Plano de 3 repositórios, com as issues no repositório do código a que se referem e um GitHub Project da conta como visão única (criado pelo usuário; o agente não o opera).
+
+| Repositório | Cuida de | Situação |
+|---|---|---|
+| `clash-royale-ingestion` (este) | ingestão, infra, custos, monitoramento e as iniciativas que cruzam repositórios (ex.: #14) | existe |
+| warehouse (dbt) | `area:warehouse` | ainda não criado |
+| página de analytics | `area:app` | ainda não criado |
+
+- Issue de uma só área vai para o repositório dessa área. Enquanto o repositório não existir, a issue fica aqui, com a label da área.
+- Iniciativa que cruza repositórios fica na issue guarda-chuva daqui; as filhas ligam como sub-issues, inclusive em outro repositório (`parent_owner` e `parent_repo`).
+- Ao criar um repositório novo, as issues abertas da área dele migram: transferir pela interface do GitHub ou recriar e fechar a antiga como `not_planned` com o link da nova.
+- Em sessão na nuvem, registrar em outro repositório exige que ele esteja anexado à sessão (`add_repo`). Sem isso, registre aqui e avise o usuário.
+- Cada repositório novo nasce com o mesmo kit: `CLAUDE.md`, esta skill, templates de issue e as mesmas labels e tipos.
+
 ## Regras
 
 - Idioma: português, como no resto do projeto. Identificadores de código em inglês.
