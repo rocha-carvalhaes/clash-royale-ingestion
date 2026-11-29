@@ -50,7 +50,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 
 ## Registro de trabalho
 
-Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registrado no GitHub Issues: https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues. **O agente é o responsável por esse registro**, usando a skill `registrar-trabalho` (`.claude/skills/registrar-trabalho/SKILL.md`): buscar issue existente, criar ou comentar antes de começar, citar `Refs #n` nos commits e fechar com um comentário de resultado ao concluir. Tipos nativos: `Feature`, `Bug`, `Task`. Labels de área: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`; `data` para mudança de schema ou dados.
+Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registrado no GitHub Issues: https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues. **O agente é o responsável por esse registro**, usando a skill `registrar-trabalho` (`.claude/skills/registrar-trabalho/SKILL.md`): buscar issue existente, criar ou comentar antes de começar, citar `Refs #n` nos commits e fechar com um comentário de resultado ao concluir. Tipos nativos: `Feature`, `Bug`, `Task`. Labels de área: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`, `area:warehouse` (dbt e modelos), `area:app` (página de analytics), `area:ai` (agentes, harness, skills); `data` para mudança de schema ou dados. Issues grandes viram sub-issues de uma issue guarda-chuva (hoje, #14: página de analytics com pedido de entrada na watchlist).
 
 ## Pendências
 

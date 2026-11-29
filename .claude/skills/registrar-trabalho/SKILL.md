@@ -24,14 +24,14 @@ Tipo (campo nativo `type` da issue):
 | `Task` | manutenção, infra, dependências, documentação, refatoração, investigação |
 
 Labels (só use as que existem; a combinação com `type` já diz o resto):
-- Área, uma ou mais: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`.
+- Área, uma ou mais: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`, `area:warehouse`, `area:app`, `area:ai`.
 - `data`: a mudança altera schema, views ou dados já gravados (exige cuidado de migração).
 
 ## Fluxo
 
 1. **Antes de começar** qualquer trabalho novo, busque issue parecida com `list_issues` (estado aberto, palavras-chave do título). Se existir, use-a e comente nela; não duplique.
 2. **Se não existir, crie** com `issue_write` (`method: create`): título curto no imperativo em português, `type`, labels e corpo com **Contexto**, **Critério de pronto** (checklist) e, se couber, **Impacto** (dados, schema, custo, cron).
-3. **Problema encontrado no meio de outra tarefa**: abra issue separada. Se for parte de um trabalho maior, vincule como sub-issue (`sub_issue_write`, que exige o `id` da issue, não o número).
+3. **Problema encontrado no meio de outra tarefa**: abra issue separada. Se for parte de um trabalho maior, vincule como sub-issue: crie a issue **sem** `parent_issue_number` e depois use `sub_issue_write` com o `id` devolvido na criação (não o número). Criar já com `parent_issue_number` falha quando a label ainda não existe ("failed to resolve label"); sem o pai, a label é criada automaticamente.
 4. **Ao commitar**, cite a issue na mensagem: `Refs #n` no corpo. Quando o commit conclui a issue, use `Closes #n` apenas se o commit chega à branch padrão; em branch de sessão, feche manualmente (passo 5).
 5. **Ao concluir**: comente o resultado (o que mudou, arquivos principais, impacto em dados ou schema, como validar) e feche com `state: closed` e `state_reason: completed`. Marque os itens do checklist no corpo. Trabalho abandonado fecha como `not_planned`; duplicada, como `duplicate` com `duplicate_of`.
 6. **Na resposta final ao usuário**, diga em uma linha quais issues foram criadas, comentadas ou fechadas, com o número.
