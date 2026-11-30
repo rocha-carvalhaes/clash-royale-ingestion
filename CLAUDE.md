@@ -56,4 +56,4 @@ Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registra
 
 ## Pendências
 
-A fonte da verdade é a lista de issues abertas, não este arquivo. Ao retomar o trabalho, comece por `list_issues` (estado aberto).
+A fonte da verdade é a lista de issues abertas, não este arquivo. Ao retomar o trabalho, comece listando as issues abertas (comandos `gh api` na skill `registrar-trabalho`).
