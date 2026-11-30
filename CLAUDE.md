@@ -54,6 +54,8 @@ Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registra
 
 **Organização dos repositórios (decisão de 2026-11-29):** serão 3 repositórios (este, o warehouse com dbt e a página de analytics), criados só quando a fase de cada um começar. As issues ficam no repositório do código a que se referem, com um GitHub Project da conta como visão única, e as regras de roteamento estão na skill `registrar-trabalho`. Alternativa avaliada e adiada: monorepo com pastas `ingestion/`, `warehouse/` e `app/`.
 
+**Princípios de produto (decisão de 2026-11-30):** o projeto é pragmático e 100% focado em batalhas. A página analisa e entrega o que o dado tem, sem prometer análises, e usa dados reais desde a primeira versão. Badges, temporadas e torneios estão fora de escopo. Não condicionar etapas a "confirmar campos" nem alertar sobre prometer análises: o usuário já decidiu.
+
 ## Pendências
 
 A fonte da verdade é a lista de issues abertas, não este arquivo. Ao retomar o trabalho, comece listando as issues abertas (comandos `gh api` na skill `registrar-trabalho`).
