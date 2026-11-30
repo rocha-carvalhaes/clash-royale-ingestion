@@ -56,7 +56,7 @@ Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registra
 
 **Princípios de produto (decisão de 2026-11-30):** o projeto é pragmático e 100% focado em batalhas. A página analisa e entrega o que o dado tem, sem prometer análises, e usa dados reais desde a primeira versão. Badges, temporadas e torneios estão fora de escopo. Não condicionar etapas a "confirmar campos" nem alertar sobre prometer análises: o usuário já decidiu.
 
-**Nome do produto (decisão de 2026-11-30):** "Royale Log", com repositório `royale-log` para a página (GitHub Pages). O nome contém "Royale", parte do nome do jogo; o risco com a Fan Content Policy está registrado na #22. Não usar "Clash Royale" em domínios, contas ou nomes públicos novos.
+**Nome do produto (decisão de 2026-11-30, substitui "Royale Log"):** "Data Royale". O usuário muda o nome na identidade visual se precisar. Os repositórios deixam explícita a conexão com dados: `data-royale` para a página (GitHub Pages), `data-royale-warehouse` para o warehouse e, se este repositório for renomeado, `data-royale-ingestion` (pendente na #22). O nome contém "Royale", parte do nome do jogo; o risco com a Fan Content Policy está registrado na #22. Não usar "Clash Royale" em domínios, contas ou nomes públicos novos.
 
 ## Pendências
 
