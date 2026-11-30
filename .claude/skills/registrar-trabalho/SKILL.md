@@ -9,9 +9,21 @@ O backlog deste projeto vive em https://github.com/rocha-carvalhaes/clash-royale
 
 ## Ferramentas
 
-Use as ferramentas `mcp__github__*` (carregue com ToolSearch se necessário): `list_issues`, `issue_read`, `issue_write`, `add_issue_comment`, `sub_issue_write`.
-Dono e repositório: `rocha-carvalhaes` / `clash-royale-ingestion`.
-Sem as ferramentas MCP, use `gh issue ...` se estiver autenticado. Se nenhum dos dois funcionar, **avise o usuário na resposta final** com o texto pronto da issue. Nunca pule o registro em silêncio.
+Dono e repositório: `rocha-carvalhaes` / `clash-royale-ingestion` (abaixo, `R` = `repos/rocha-carvalhaes/clash-royale-ingestion`).
+
+**Use `gh api` (REST).** Em sessões na nuvem, as ferramentas `mcp__github__*` foram retiradas e o GraphQL é recusado, então `gh issue ...`, `gh label list` e similares falham. Se o servidor MCP do GitHub estiver disponível (por exemplo, no VS Code com o `.mcp.json` da #3), pode usá-lo no lugar. Corpos de issue e comentários vão em arquivo (`-F body=@arquivo.md`), de preferência no diretório temporário da sessão.
+
+| Ação | Comando |
+|---|---|
+| Listar abertas | `gh api 'R/issues?state=open&per_page=100' --jq '.[] \| select(.pull_request\|not) \| "#\(.number) [\(.type.name)] \(.title)"'` |
+| Ler uma issue | `gh api R/issues/N` |
+| Criar | `gh api R/issues -X POST -f title='...' -F body=@arq.md -f type=Task -f 'labels[]=area:infra'` (o JSON devolvido traz `number` e `id`) |
+| Comentar | `gh api R/issues/N/comments -X POST -F body=@arq.md` |
+| Editar corpo ou título | `gh api R/issues/N -X PATCH -F body=@arq.md -f title='...'` |
+| Fechar | `gh api R/issues/N -X PATCH -f state=closed -f state_reason=completed` (ou `not_planned`) |
+| Sub-issue | `gh api R/issues/PAI/sub_issues -X POST -F sub_issue_id=ID_DA_FILHA` (o `id` vem do JSON da criação, não é o número) |
+
+Labels inexistentes são criadas automaticamente ao aplicar na criação. Se o `gh` não existir ou a API recusar, **avise o usuário na resposta final** com o texto pronto da issue. Nunca pule o registro em silêncio.
 
 ## Classificação
 
@@ -24,17 +36,33 @@ Tipo (campo nativo `type` da issue):
 | `Task` | manutenção, infra, dependências, documentação, refatoração, investigação |
 
 Labels (só use as que existem; a combinação com `type` já diz o resto):
-- Área, uma ou mais: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`.
+- Área, uma ou mais: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`, `area:warehouse`, `area:app`, `area:ai`.
 - `data`: a mudança altera schema, views ou dados já gravados (exige cuidado de migração).
 
 ## Fluxo
 
-1. **Antes de começar** qualquer trabalho novo, busque issue parecida com `list_issues` (estado aberto, palavras-chave do título). Se existir, use-a e comente nela; não duplique.
-2. **Se não existir, crie** com `issue_write` (`method: create`): título curto no imperativo em português, `type`, labels e corpo com **Contexto**, **Critério de pronto** (checklist) e, se couber, **Impacto** (dados, schema, custo, cron).
-3. **Problema encontrado no meio de outra tarefa**: abra issue separada. Se for parte de um trabalho maior, vincule como sub-issue (`sub_issue_write`, que exige o `id` da issue, não o número).
+1. **Antes de começar** qualquer trabalho novo, busque issue parecida na lista de abertas (estado aberto, palavras-chave do título). Se existir, use-a e comente nela; não duplique.
+2. **Se não existir, crie** (ver a tabela acima): título curto no imperativo em português, `type`, labels e corpo com **Contexto**, **Critério de pronto** (checklist) e, se couber, **Impacto** (dados, schema, custo, cron).
+3. **Problema encontrado no meio de outra tarefa**: abra issue separada. Se for parte de um trabalho maior, crie a issue e vincule-a como sub-issue do pai com o `id` devolvido na criação (não o número).
 4. **Ao commitar**, cite a issue na mensagem: `Refs #n` no corpo. Quando o commit conclui a issue, use `Closes #n` apenas se o commit chega à branch padrão; em branch de sessão, feche manualmente (passo 5).
 5. **Ao concluir**: comente o resultado (o que mudou, arquivos principais, impacto em dados ou schema, como validar) e feche com `state: closed` e `state_reason: completed`. Marque os itens do checklist no corpo. Trabalho abandonado fecha como `not_planned`; duplicada, como `duplicate` com `duplicate_of`.
 6. **Na resposta final ao usuário**, diga em uma linha quais issues foram criadas, comentadas ou fechadas, com o número.
+
+## Roteamento entre repositórios
+
+Plano de 3 repositórios, com as issues no repositório do código a que se referem e um GitHub Project da conta como visão única (criado pelo usuário; o agente não o opera).
+
+| Repositório | Cuida de | Situação |
+|---|---|---|
+| `clash-royale-ingestion` (este) | ingestão, infra, custos, monitoramento e as iniciativas que cruzam repositórios (ex.: #14) | existe |
+| warehouse (dbt) | `area:warehouse` | ainda não criado |
+| página de analytics | `area:app` | ainda não criado |
+
+- Issue de uma só área vai para o repositório dessa área. Enquanto o repositório não existir, a issue fica aqui, com a label da área.
+- Iniciativa que cruza repositórios fica na issue guarda-chuva daqui; as filhas ligam como sub-issues, inclusive em outro repositório (`parent_owner` e `parent_repo`).
+- Ao criar um repositório novo, as issues abertas da área dele migram: transferir pela interface do GitHub ou recriar e fechar a antiga como `not_planned` com o link da nova.
+- Em sessão na nuvem, registrar em outro repositório exige que ele esteja anexado à sessão (`add_repo`). Sem isso, registre aqui e avise o usuário.
+- Cada repositório novo nasce com o mesmo kit: `CLAUDE.md`, esta skill, templates de issue e as mesmas labels e tipos.
 
 ## Regras
 

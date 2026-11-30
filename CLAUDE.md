@@ -50,8 +50,14 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 
 ## Registro de trabalho
 
-Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registrado no GitHub Issues: https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues. **O agente é o responsável por esse registro**, usando a skill `registrar-trabalho` (`.claude/skills/registrar-trabalho/SKILL.md`): buscar issue existente, criar ou comentar antes de começar, citar `Refs #n` nos commits e fechar com um comentário de resultado ao concluir. Tipos nativos: `Feature`, `Bug`, `Task`. Labels de área: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`; `data` para mudança de schema ou dados.
+Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registrado no GitHub Issues: https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues. **O agente é o responsável por esse registro**, usando a skill `registrar-trabalho` (`.claude/skills/registrar-trabalho/SKILL.md`): buscar issue existente, criar ou comentar antes de começar, citar `Refs #n` nos commits e fechar com um comentário de resultado ao concluir. Tipos nativos: `Feature`, `Bug`, `Task`. Labels de área: `area:ingestion`, `area:sql`, `area:monitoring`, `area:costs`, `area:infra`, `area:warehouse` (dbt e modelos), `area:app` (página de analytics), `area:ai` (agentes, harness, skills); `data` para mudança de schema ou dados. Issues grandes viram sub-issues de uma issue guarda-chuva (hoje, #14: página de analytics com pedido de entrada na watchlist).
+
+**Organização dos repositórios (decisão de 2026-11-29):** serão 3 repositórios (este, o warehouse com dbt e a página de analytics), criados só quando a fase de cada um começar. As issues ficam no repositório do código a que se referem, com um GitHub Project da conta como visão única, e as regras de roteamento estão na skill `registrar-trabalho`. Alternativa avaliada e adiada: monorepo com pastas `ingestion/`, `warehouse/` e `app/`.
+
+**Princípios de produto (decisão de 2026-11-30):** o projeto é pragmático e 100% focado em batalhas. A página analisa e entrega o que o dado tem, sem prometer análises, e usa dados reais desde a primeira versão. Badges, temporadas e torneios estão fora de escopo. Não condicionar etapas a "confirmar campos" nem alertar sobre prometer análises: o usuário já decidiu.
+
+**Nome do produto (decisão de 2026-11-30, substitui "Royale Log"):** "Data Royale". O usuário muda o nome na identidade visual se precisar. Os repositórios deixam explícita a conexão com dados: `data-royale` para a página (GitHub Pages), `data-royale-warehouse` para o warehouse e, se este repositório for renomeado, `data-royale-ingestion` (pendente na #22). O nome contém "Royale", parte do nome do jogo; o risco com a Fan Content Policy está registrado na #22. Não usar "Clash Royale" em domínios, contas ou nomes públicos novos.
 
 ## Pendências
 
-A fonte da verdade é a lista de issues abertas, não este arquivo. Ao retomar o trabalho, comece por `list_issues` (estado aberto).
+A fonte da verdade é a lista de issues abertas, não este arquivo. Ao retomar o trabalho, comece listando as issues abertas (comandos `gh api` na skill `registrar-trabalho`).
