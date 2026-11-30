@@ -56,6 +56,8 @@ Todo trabalho novo (feature, bug, task, mudança de schema ou infra) é registra
 
 **Princípios de produto (decisão de 2026-11-30):** o projeto é pragmático e 100% focado em batalhas. A página analisa e entrega o que o dado tem, sem prometer análises, e usa dados reais desde a primeira versão. Badges, temporadas e torneios estão fora de escopo. Não condicionar etapas a "confirmar campos" nem alertar sobre prometer análises: o usuário já decidiu.
 
+**Nome do produto (decisão de 2026-11-30):** "Royale Log", com repositório `royale-log` para a página (GitHub Pages). O nome contém "Royale", parte do nome do jogo; o risco com a Fan Content Policy está registrado na #22. Não usar "Clash Royale" em domínios, contas ou nomes públicos novos.
+
 ## Pendências
 
 A fonte da verdade é a lista de issues abertas, não este arquivo. Ao retomar o trabalho, comece listando as issues abertas (comandos `gh api` na skill `registrar-trabalho`).
