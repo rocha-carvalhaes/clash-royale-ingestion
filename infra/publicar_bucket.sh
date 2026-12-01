@@ -60,6 +60,6 @@ Para a página: defina a variável de Actions VITE_DADOS_URL = https://storage.g
 
 Falta (não é feito por este script):
   - a conta de serviço da VM precisa gravar neste bucket:
-      gcloud storage buckets add-iam-policy-binding gs://${BUCKET} --member=serviceAccount:<conta-da-vm> --role=roles/storage.objectAdmin
+      gcloud storage buckets add-iam-policy-binding gs://${BUCKET} --member=serviceAccount:<conta-da-vm> --role=roles/storage.objectUser
   - alerta de orçamento (Console > Faturamento > Orçamentos e alertas): um valor baixo, com alertas em 50 % e 100 %.
 FIM

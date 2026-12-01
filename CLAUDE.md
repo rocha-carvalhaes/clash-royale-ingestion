@@ -31,7 +31,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - `sql/schema.sql`: tabelas `players_watchlist`, `fetch_log`, `run_log`, `publish_log` (reexecutável; colunas novas via `ADD COLUMN IF NOT EXISTS`).
 - `sql/monitoring.sql`: schema `monitoring` no Neon (views `ingestion_status`, `run_summary`, `player_health`, `fetch_daily`, `battle_gaps`), recriadas a cada execução. Aplicar depois de `schema.sql`.
 - `sql/costs.bigquery.sql`: views de custo no BigQuery (`monitoring.cost_daily`, `monitoring.cost_summary`), aplicar com `bq query --use_legacy_sql=false`.
-- `infra/provision.sh`: IP estático, VM e bucket com lifecycle (Nearline em 30 dias, Coldline em 180).
+- `infra/provision.sh`: IP estático, VM, bucket com lifecycle (Nearline em 30 dias, Coldline em 180) e permissões da conta da VM no bronze.
 - `deploy/crontab.example`: cron diário na VM: coleta às 06:00 UTC e publicação dos CSV às 06:10 UTC.
 
 ## Convenções e decisões
@@ -45,6 +45,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - Os custos filtram `project.id = 'clash-royale-ingestion'`, pois a conta de faturamento paga outros projetos.
 - Código, comentários, mensagens de log e commits são em português; identificadores em inglês.
 - Mudanças de schema devem ser aditivas e reexecutáveis (`IF NOT EXISTS`, `OR REPLACE`).
+- A conta de serviço da VM não tem papel no projeto, só nos buckets: `objectCreator` e `objectViewer` no bronze (não sobrescreve nem apaga) e `objectUser` no público. Um recurso novo do GCP usado pela VM exige permissão própria.
 
 ## Segredos
 

@@ -33,4 +33,12 @@ cat > /tmp/lifecycle.json <<'EOF'
 EOF
 gcloud storage buckets update "gs://$BUCKET" --lifecycle-file=/tmp/lifecycle.json
 
+# A conta da VM só recebe o necessário no bronze: criar (coleta) e ler (publicação). Sem papel no projeto.
+# No bucket público, ver infra/publicar_bucket.sh.
+SA=$(gcloud compute instances describe "$VM" --zone "$ZONE" --format='value(serviceAccounts[0].email)')
+for PAPEL in objectCreator objectViewer; do
+  gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+    --member="serviceAccount:$SA" --role="roles/storage.$PAPEL" >/dev/null
+done
+
 echo "IP estático: $IP  -> cadastre em https://developer.clashroyale.com"
