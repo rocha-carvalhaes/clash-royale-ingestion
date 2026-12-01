@@ -46,6 +46,6 @@ No GitHub, repositório `data-royale`: Settings → Secrets and variables → Ac
 ## 7. No dia a dia (na VM)
 1. Aplique a tabela do log no Neon (editor SQL do console, o trecho `publish_log` do fim de `sql/schema.sql`).
 2. No `.env` da VM, acrescente `PUBLIC_BUCKET=...` e `PSEUDONYM_SECRET=...` (o valor do segredo acima).
-3. A conta de serviço da VM precisa gravar no bucket público. Hoje ela grava pelo papel **Editor** do projeto, sem permissão específica no bucket; a redução está na issue #32.
+3. A conta de serviço da VM precisa de `roles/storage.objectUser` no bucket público (o script mostra o comando) e de `roles/storage.objectCreator` e `roles/storage.objectViewer` no bronze (`infra/provision.sh`). Ela **não** tem papel no projeto.
 4. Atualize o cron com a segunda linha de `deploy/crontab.example` (o job roda depois da coleta).
 5. Crie o **alerta de orçamento** no Console (Faturamento → Orçamentos e alertas).

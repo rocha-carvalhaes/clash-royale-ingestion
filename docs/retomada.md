@@ -15,16 +15,15 @@ Atualizado no computador, com acesso ao GCP. A visão do projeto inteiro está e
 - Alerta de orçamento de R$ 5 por mês no projeto (avisos em 50 %, 90 % e 100 %).
 - Ciclo de vida do bucket público (decisão de 2026-12-01): **nenhuma regra**; fica a exclusão reversível de 7 dias.
 - Primeira rodada feita e site publicado com dados reais (`VITE_DADOS_URL` definida no `data-royale`).
-- Job na VM: cron às 06:10 UTC, tabela `publish_log` no Neon. **A primeira execução automática (2026-12-02) ainda não foi conferida.**
-- Um jogador da watchlist vem com `battlelog` vazio em todas as coletas e não gera arquivo; a tag foi confirmada pelo usuário (jogador inativo). A correção para não reler o bronze (#33) está escrita; falta mesclar e atualizar a VM.
+- Job na VM: cron às 06:10 UTC, tabela `publish_log` no Neon. Execução disparada pelo cron conferida em 2026-12-01 (agendamento temporário, já removido). #29 concluída.
+- Um jogador da watchlist vem com `battlelog` vazio em todas as coletas e não gera arquivo; a tag foi confirmada pelo usuário (jogador inativo). A correção para não reler o bronze (#33) está na VM.
+- Permissões da VM (#32, concluída): sem papel no projeto; só `objectCreator` e `objectViewer` no bronze e `objectUser` no público.
 - Modos conferidos no bronze real: Ladder, um ranqueado 1 contra 1 e 2 contra 2. Sem empates na amostra.
 
 ## O que fazer aqui (ordem)
-1. **#29:** conferir a execução automática (`/var/log/clash-royale-publish.log` na VM, `publish_log` no Neon, data dos objetos no bucket).
-2. **#32:** depois de conferida a execução automática, dar à conta da VM só as permissões nos dois buckets e, por último, remover o papel Editor (com autorização do usuário) e testar na hora.
-3. **Conferir as colunas** com empates e outros modos; confirmar o significado de `evolutionLevel` e do `null` em `princessTowersHitPoints`.
-4. **#13 (VM liga e desliga) e #16 (watchlist aberta):** a API devolve só ~30 batalhas por coleta; coleta diária perde as do meio de quem joga mais que isso (`monitoring.battle_gaps` mede).
-5. **#18 (pedido de entrada na watchlist):** endpoint que só enfileira (formato, limite, captcha); a validação de existência do jogador é feita aqui, do IP cadastrado na chave da API.
+1. **Conferir as colunas** com empates e outros modos; confirmar o significado de `evolutionLevel` e do `null` em `princessTowersHitPoints`.
+2. **#13 (VM liga e desliga) e #16 (watchlist aberta):** a API devolve só ~30 batalhas por coleta; coleta diária perde as do meio de quem joga mais que isso (`monitoring.battle_gaps` mede).
+3. **#18 (pedido de entrada na watchlist):** endpoint que só enfileira (formato, limite, captcha); a validação de existência do jogador é feita aqui, do IP cadastrado na chave da API.
 
 ## Cuidados
 - **Nunca commitar amostras do bronze** (nomes e tags de jogadores), token, DSN ou URL de ping.
