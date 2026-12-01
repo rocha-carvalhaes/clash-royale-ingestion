@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Ingestão da camada bronze do `battlelog` da API do Clash Royale.
-Fluxo: cron (VM e2-micro no GCP) → Python → GCS (corpo bruto, gzip) + Neon/Postgres (controle e monitoramento).
+Fluxo: cron (VM e2-micro no GCP) → Python → GCS (corpo bruto, gzip) + Neon/Postgres (controle e monitoramento). Depois da coleta, o job `publish` gera um CSV por jogador no bucket público `data-royale-public`, lido pela página (`data-royale`). O bronze (`clash-royale-raw-battlelog`) é privado; os dois buckets ficam em `us-central1`.
 Painel de monitoramento no Looker/Data Studio, alimentado por views SQL.
 
 ## Comandos
@@ -28,11 +28,11 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - `tags.py`: normalização/codificação de tags (`#ABC` ↔ `%23ABC` na URL, sem `#` no caminho do GCS).
 - `healthcheck.py`: pings `/start` e `/<exit_code>` ao Healthchecks.io; falha de rede nunca derruba a ingestão.
 - `config.py`: `Config.from_env()`. Variáveis obrigatórias: `CLASH_ROYALE_API_TOKEN`, `NEON_DSN`, `GCS_BUCKET`.
-- `sql/schema.sql`: tabelas `players_watchlist`, `fetch_log`, `run_log` (reexecutável; colunas novas via `ADD COLUMN IF NOT EXISTS`).
+- `sql/schema.sql`: tabelas `players_watchlist`, `fetch_log`, `run_log`, `publish_log` (reexecutável; colunas novas via `ADD COLUMN IF NOT EXISTS`).
 - `sql/monitoring.sql`: schema `monitoring` no Neon (views `ingestion_status`, `run_summary`, `player_health`, `fetch_daily`, `battle_gaps`), recriadas a cada execução. Aplicar depois de `schema.sql`.
 - `sql/costs.bigquery.sql`: views de custo no BigQuery (`monitoring.cost_daily`, `monitoring.cost_summary`), aplicar com `bq query --use_legacy_sql=false`.
 - `infra/provision.sh`: IP estático, VM e bucket com lifecycle (Nearline em 30 dias, Coldline em 180).
-- `deploy/crontab.example`: cron diário às 06:00 UTC na VM.
+- `deploy/crontab.example`: cron diário na VM: coleta às 06:00 UTC e publicação dos CSV às 06:10 UTC.
 
 ## Convenções e decisões
 
