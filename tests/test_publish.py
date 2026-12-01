@@ -181,3 +181,67 @@ def test_dry_run_nao_grava_estado():
     _coleta(bronze, "2026-11-28", "06", "P0Y", [])
     publicar(bronze, publico, ["#P0Y"], IDENT, dry_run=True)
     assert publico.objetos == {}
+
+
+def _com_nome(tempo, nome, eu="#P0Y"):
+    b = _batalha(tempo, eu=eu)
+    b["team"][0]["name"] = nome
+    return b
+
+
+def _nome_publicado(publico, tag="P0Y"):
+    bruto, meta = publico.objetos[f"jogador/{tag}.json"]
+    return json.loads(bruto.decode("utf-8")), meta
+
+
+def test_publica_o_nome_do_jogador_em_arquivo_separado():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_com_nome("20261128T050000.000Z", "Zé Ðragão")])
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert resumo.jogadores[0].nome_gravou
+    assert _nome_publicado(publico)[0] == {"name": "Zé Ðragão"}
+    assert "Zé" in publico.objetos["jogador/P0Y.json"][0].decode("utf-8")      # UTF-8 legível, sem \u
+    assert "Zé" not in publico.objetos["jogador/P0Y.csv"][0].decode("utf-8")   # o CSV continua sem nome
+
+
+def test_nome_nao_e_regravado_sem_mudanca_e_acompanha_a_troca():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_com_nome("20261128T050000.000Z", "Antigo")])
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    publico.escritas.clear()
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert publico.escritas == []
+    _coleta(bronze, "2026-11-29", "06", "P0Y", [_com_nome("20261129T050000.000Z", "Novo")], sufixo="b")
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert _nome_publicado(publico)[0] == {"name": "Novo"}
+
+
+def test_nome_vem_da_batalha_mais_recente_e_do_proprio_jogador():
+    bronze, publico = MemoryStore(), MemoryStore()
+    velha = _com_nome("20261128T040000.000Z", "Velho")
+    nova = _com_nome("20261128T050000.000Z", "Recente")
+    nova["team"].insert(0, {"tag": "#PARCEIRO", "name": "Parceiro", "crowns": 1, "cards": []})   # 2 contra 2
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [nova, velha])
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert _nome_publicado(publico)[0] == {"name": "Recente"}
+
+
+def test_sem_batalhas_nao_ha_arquivo_de_nome_e_dry_run_nao_grava():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "SEM", [])
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_com_nome("20261128T050000.000Z", "Nome")])
+    publicar(bronze, publico, ["#SEM"], IDENT)
+    assert "jogador/SEM.json" not in publico.objetos
+    resumo = publicar(bronze, MemoryStore(), ["#P0Y"], IDENT, dry_run=True)
+    assert resumo.jogadores[0].nome_gravou
+    vazio = MemoryStore()
+    publicar(bronze, vazio, ["#P0Y"], IDENT, dry_run=True)
+    assert vazio.objetos == {}
+
+
+def test_arquivo_de_nome_corrompido_e_regravado():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_com_nome("20261128T050000.000Z", "Nome")])
+    publico.put("jogador/P0Y.json", b"nao e json")
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert _nome_publicado(publico)[0] == {"name": "Nome"}

@@ -6,6 +6,7 @@ Lê os objetos do bronze (um por coleta, com as últimas ~30 batalhas), transfor
 objeto do bronze processado, e a próxima rodada só relê o que veio dali em diante (com a mesma hora
 incluída, por segurança; a junção por `battle_id` absorve a repetição). Quem ainda não tem batalhas
 não ganha CSV: a marca fica num objeto vazio `estado/<TAG>`, que a página não lê.
+O nome do jogador vai para `jogador/<TAG>.json` (`{"name": ...}`), separado do CSV.
 
 Uso:
   python -m clash_royale_ingestion.publish                 # jogadores ativos da watchlist (Neon)
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import json
 import logging
 import os
 import re
@@ -26,7 +28,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from .battles import from_csv, merge_rows, rows_from_body, to_csv
+from .battles import from_csv, merge_rows, player_name, rows_from_body, to_csv
 from .pseudonym import Pseudonymizer
 from .stores import GcsStore, Store
 from .tags import normalize_tag, tag_for_path
@@ -40,6 +42,11 @@ RE_OBJETO = re.compile(r"dt=(\d{4}-\d{2}-\d{2})/hr=(\d{2})/tag=([^/]+)/[^/]+\.js
 
 def objeto_publico(tag: str) -> str:
     return f"jogador/{tag_for_path(tag)}.csv"
+
+
+def objeto_nome(tag: str) -> str:
+    """Nome do próprio jogador, para a página exibir (o CSV não o traz)."""
+    return f"jogador/{tag_for_path(tag)}.json"
 
 
 def objeto_estado(tag: str) -> str:
@@ -88,6 +95,7 @@ class ResultadoJogador:
     gravou: bool = False
     bytes_: int = 0
     objetos_lidos: int = 0
+    nome_gravou: bool = False
 
 
 @dataclass
@@ -125,9 +133,13 @@ def publicar_jogador(bronze: Store, publico: Store, tag: str, ident: Pseudonymiz
     objetos = [(q, n) for q, n in por_tag.get(tag_for_path(tag), []) if marca is None or q >= marca]
     novas: list[dict] = []
     ultimo = marca
+    nome_visto: tuple[str, str] | None = None
     for quando, nome in objetos:
         corpo = gzip.decompress(bronze.read(nome))
         novas += rows_from_body(corpo, tag, ident)
+        achado = player_name(corpo, tag)
+        if achado and (nome_visto is None or achado[0] >= nome_visto[0]):
+            nome_visto = achado
         resultado.objetos_lidos += 1
         ultimo = quando if ultimo is None or quando > ultimo else ultimo
 
@@ -150,7 +162,27 @@ def publicar_jogador(bronze: Store, publico: Store, tag: str, ident: Pseudonymiz
             objeto_estado(tag), b"", content_type="text/plain", cache_control="no-store",
             metadata={"processed_until": ultimo.isoformat()},
         )
+    if nome_visto:
+        resultado.nome_gravou = _publicar_nome(publico, tag, nome_visto[1], dry_run)
     return resultado
+
+
+def _publicar_nome(publico: Store, tag: str, nome: str, dry_run: bool) -> bool:
+    """Grava `jogador/<TAG>.json` só quando o nome muda. Devolve True se (re)gravaria."""
+    destino = objeto_nome(tag)
+    atual = publico.read_if_exists(destino)
+    if atual:
+        try:
+            if json.loads(atual[0]).get("name") == nome:
+                return False
+        except (ValueError, AttributeError):
+            pass  # arquivo corrompido: regrava
+    if not dry_run:
+        publico.write(
+            destino, json.dumps({"name": nome}, ensure_ascii=False).encode("utf-8"),
+            content_type="application/json; charset=utf-8", cache_control=CACHE_CONTROL, metadata={},
+        )
+    return True
 
 
 def publicar(bronze: Store, publico: Store, tags: list[str], ident: Pseudonymizer, dry_run: bool = False) -> Resumo:
@@ -212,8 +244,9 @@ def main(argv: list[str] | None = None) -> int:
     gravados = sum(j.gravou for j in resumo.jogadores)
     novas = sum(j.novas for j in resumo.jogadores)
     status = "partial" if resumo.falhas else "success"
-    log.info("jogadores %d, gravados %d, linhas novas %d, bytes %d, falhas %d",
-             len(resumo.jogadores), gravados, novas, resumo.bytes_total, len(resumo.falhas))
+    nomes = sum(j.nome_gravou for j in resumo.jogadores)
+    log.info("jogadores %d, gravados %d, nomes %d, linhas novas %d, bytes %d, falhas %d",
+             len(resumo.jogadores), gravados, nomes, novas, resumo.bytes_total, len(resumo.falhas))
     if repo and not args.dry_run:
         mensagem = "; ".join(f"{t}: {m}" for t, m in list(resumo.falhas.items())[:5]) or None
         repo.finish_publish(run_id, status, len(resumo.jogadores), len(resumo.falhas), novas, resumo.bytes_total, mensagem)
