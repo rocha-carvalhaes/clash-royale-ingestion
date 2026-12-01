@@ -1,0 +1,132 @@
+import gzip
+import json
+from datetime import datetime, timezone
+
+from clash_royale_ingestion.battles import from_csv
+from clash_royale_ingestion.publish import (
+    BASE_BRONZE, hora_do_objeto, listar_bronze, objeto_publico, publicar,
+)
+from clash_royale_ingestion.pseudonym import Pseudonymizer
+from clash_royale_ingestion.stores import MemoryStore
+
+IDENT = Pseudonymizer("segredo-de-teste-0123456789")
+
+
+def _batalha(tempo, eu="#P0Y", adv="#L2C"):
+    return {"type": "trail", "battleTime": tempo,
+            "team": [{"tag": eu, "name": "Nome Real", "crowns": 1, "startingTrophies": 5000, "trophyChange": 30,
+                      "cards": [{"id": 1, "name": "c1", "level": 14}]}],
+            "opponent": [{"tag": adv, "name": "Adversario Real", "crowns": 0, "startingTrophies": 4900,
+                          "trophyChange": -30, "cards": [{"id": 2, "name": "c2", "level": 14}]}]}
+
+
+def _coleta(loja, dia, hora, tag, batalhas, sufixo="a"):
+    nome = f"{BASE_BRONZE}dt={dia}/hr={hora}/tag={tag}/{sufixo}.json.gz"
+    loja.put(nome, gzip.compress(json.dumps(batalhas).encode()))
+    return nome
+
+
+def test_nome_do_objeto():
+    quando, tag = hora_do_objeto(f"{BASE_BRONZE}dt=2026-11-28/hr=06/tag=P0Y/x.json.gz")
+    assert quando == datetime(2026, 11, 28, 6, tzinfo=timezone.utc) and tag == "P0Y"
+    assert hora_do_objeto("outra/coisa.txt") is None
+    assert objeto_publico("#p0y") == "jogador/P0Y.csv"
+
+
+def test_publica_e_o_csv_nao_tem_dado_pessoal():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_batalha("20261128T050000.000Z"), _batalha("20261128T040000.000Z")])
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert not resumo.falhas and resumo.jogadores[0].linhas == 2 and resumo.jogadores[0].gravou
+    texto = publico.objetos["jogador/P0Y.csv"][0].decode()
+    for proibido in ("Adversario", "Nome Real", "L2C", "#"):
+        assert proibido not in texto, proibido
+    assert from_csv(texto)[0]["opponent_id"] == IDENT.tag("#L2C")
+    assert publico.objetos["jogador/P0Y.csv"][1]["processed_until"].startswith("2026-11-28T06:00")
+
+
+def test_junta_coletas_com_batalhas_repetidas_sem_duplicar():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_batalha("20261128T050000.000Z"), _batalha("20261128T040000.000Z")])
+    _coleta(bronze, "2026-11-29", "06", "P0Y", [_batalha("20261129T050000.000Z"), _batalha("20261128T050000.000Z")])
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert resumo.jogadores[0].linhas == 3
+
+
+def test_mesma_batalha_nos_dois_lados_tem_o_mesmo_id():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_batalha("20261128T050000.000Z", eu="#P0Y", adv="#L2C")])
+    _coleta(bronze, "2026-11-28", "06", "L2C", [_batalha("20261128T050000.000Z", eu="#L2C", adv="#P0Y")])
+    publicar(bronze, publico, ["#P0Y", "#L2C"], IDENT)
+    a = from_csv(publico.objetos["jogador/P0Y.csv"][0].decode())[0]["battle_id"]
+    b = from_csv(publico.objetos["jogador/L2C.csv"][0].decode())[0]["battle_id"]
+    assert a == b
+
+
+def test_idempotente_e_incremental():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_batalha("20261128T050000.000Z")])
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    primeiro = publico.objetos["jogador/P0Y.csv"][0]
+    publico.escritas.clear()
+    publicar(bronze, publico, ["#P0Y"], IDENT)           # nada novo: não grava de novo
+    assert publico.escritas == [] and publico.objetos["jogador/P0Y.csv"][0] == primeiro
+    _coleta(bronze, "2026-11-29", "06", "P0Y", [_batalha("20261129T050000.000Z")], sufixo="b")
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert resumo.jogadores[0].linhas == 2 and resumo.jogadores[0].novas == 1
+
+
+def test_incremental_nao_relê_o_que_ja_foi_processado():
+    bronze, publico = MemoryStore(), MemoryStore()
+    velho = _coleta(bronze, "2026-11-19", "06", "P0Y", [_batalha("20261119T050000.000Z")])
+    _coleta(bronze, "2026-11-20", "06", "P0Y", [_batalha("20261120T050000.000Z")], sufixo="b")
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    _coleta(bronze, "2026-11-29", "06", "P0Y", [_batalha("20261129T050000.000Z")], sufixo="c")
+    bronze.falhar_na_leitura.add(velho)                   # o objeto anterior à marca não pode ser relido
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert not resumo.falhas and resumo.jogadores[0].linhas == 3
+
+
+def test_historico_ja_publicado_sobrevive_se_o_bronze_perder_o_objeto():
+    bronze, publico = MemoryStore(), MemoryStore()
+    nome = _coleta(bronze, "2026-11-28", "06", "P0Y", [_batalha("20261128T050000.000Z")])
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    del bronze.objetos[nome]
+    _coleta(bronze, "2026-11-29", "06", "P0Y", [_batalha("20261129T050000.000Z")], sufixo="b")
+    assert publicar(bronze, publico, ["#P0Y"], IDENT).jogadores[0].linhas == 2
+
+
+def test_falha_de_um_jogador_nao_impede_os_outros():
+    bronze, publico = MemoryStore(), MemoryStore()
+    ruim = _coleta(bronze, "2026-11-28", "06", "P0Y", [_batalha("20261128T050000.000Z")])
+    _coleta(bronze, "2026-11-28", "06", "L2C", [_batalha("20261128T050000.000Z", eu="#L2C", adv="#P0Y")])
+    bronze.falhar_na_leitura.add(ruim)
+    resumo = publicar(bronze, publico, ["#P0Y", "#L2C"], IDENT)
+    assert "#P0Y" in resumo.falhas and "jogador/L2C.csv" in publico.objetos and "jogador/P0Y.csv" not in publico.objetos
+
+
+def test_dry_run_nao_grava_e_jogador_sem_dados_nao_cria_arquivo():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [_batalha("20261128T050000.000Z")])
+    resumo = publicar(bronze, publico, ["#P0Y", "#SEM"], IDENT, dry_run=True)
+    assert publico.objetos == {} and resumo.jogadores[0].gravou
+    publicar(bronze, publico, ["#SEM"], IDENT)
+    assert "jogador/SEM.csv" not in publico.objetos
+
+
+def test_corpo_que_nao_e_lista_nao_quebra():
+    bronze, publico = MemoryStore(), MemoryStore()
+    nome = f"{BASE_BRONZE}dt=2026-11-28/hr=06/tag=P0Y/erro.json.gz"
+    bronze.put(nome, gzip.compress(b'{"reason":"notFound"}'))
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert not resumo.falhas and "jogador/P0Y.csv" not in publico.objetos
+
+
+def test_listar_bronze_so_pega_os_dias_pedidos():
+    bronze = MemoryStore()
+    hoje = datetime.now(timezone.utc)
+    antigo = _coleta(bronze, "2020-01-01", "06", "P0Y", [])
+    novo = _coleta(bronze, hoje.strftime("%Y-%m-%d"), "00", "P0Y", [])
+    grupos = listar_bronze(bronze, hoje.replace(hour=0, minute=0, second=0, microsecond=0))
+    nomes = [n for _, n in grupos["P0Y"]]
+    assert novo in nomes and antigo not in nomes

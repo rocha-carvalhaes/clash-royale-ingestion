@@ -43,3 +43,19 @@ ALTER TABLE fetch_log ADD COLUMN IF NOT EXISTS battles_count     INT;  -- batalh
 ALTER TABLE fetch_log ADD COLUMN IF NOT EXISTS new_battles_count INT;  -- mais recentes que o last_battle_at anterior
 ALTER TABLE run_log   ADD COLUMN IF NOT EXISTS battles_total     INT;
 ALTER TABLE run_log   ADD COLUMN IF NOT EXISTS new_battles_total INT;
+
+-- Publicação dos CSV por jogador no bucket público (issue #29). Tabela própria: não mistura com a ingestão
+-- nas views de monitoramento. Uma linha por execução do job `publish`.
+CREATE TABLE IF NOT EXISTS publish_log (
+    run_id            TEXT PRIMARY KEY,
+    started_at        TIMESTAMPTZ NOT NULL,
+    finished_at       TIMESTAMPTZ,
+    status            TEXT NOT NULL,                -- 'running', 'success', 'partial', 'fatal'
+    players_total     INT,
+    players_ok        INT,
+    players_failed    INT,
+    new_battles_total INT,
+    bytes_total       BIGINT,
+    error_message     TEXT
+);
+CREATE INDEX IF NOT EXISTS publish_log_started_idx ON publish_log (started_at DESC);
