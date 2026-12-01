@@ -47,6 +47,8 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - Mudanças de schema devem ser aditivas e reexecutáveis (`IF NOT EXISTS`, `OR REPLACE`).
 - A conta de serviço da VM não tem papel no projeto, só nos buckets: `objectCreator` e `objectViewer` no bronze (não sobrescreve nem apaga) e `objectUser` no público. Um recurso novo do GCP usado pela VM exige permissão própria.
 
+- Mudanças no GCP e na VM (permissões, APIs, buckets, cron) são registradas em `docs/mudancas-gcp.md`, que também traz como investigar e desfazer. Consulte-o diante de falha inesperada.
+
 ## Segredos
 
 `.env` não é versionado (use `.env.example` como modelo). O DSN do Neon contém `&`, então vai entre aspas simples. Nunca commitar token da API, DSN ou URL de ping do Healthchecks.
