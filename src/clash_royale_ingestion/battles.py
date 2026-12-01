@@ -19,11 +19,13 @@ from .tags import normalize_tag
 
 COLUMNS = [
     "battle_id", "battle_time", "type", "game_mode_id", "game_mode_name", "arena_id", "arena_name",
-    "is_ladder_tournament", "deck_selection", "result", "crowns", "opponent_crowns",
-    "starting_trophies", "trophy_change", "elixir_leaked", "teammate_tag", "opponent_count",
+    "is_ladder_tournament", "deck_selection", "league_number", "result", "crowns", "opponent_crowns",
+    "starting_trophies", "trophy_change", "elixir_leaked", "king_tower_hp", "princess_towers_hp",
+    "teammate_tag", "opponent_count",
     "opponent_tag", "opponent_name", "opponent_starting_trophies", "opponent_trophy_change",
-    "opponent_elixir_leaked", "deck_ids", "deck_names", "deck_levels",
-    "opponent_deck_ids", "opponent_deck_names", "opponent_deck_levels",
+    "opponent_elixir_leaked", "opponent_king_tower_hp", "opponent_princess_towers_hp",
+    "deck_ids", "deck_names", "deck_levels", "deck_evolution_levels",
+    "opponent_deck_ids", "opponent_deck_names", "opponent_deck_levels", "opponent_deck_evolution_levels",
 ]
 
 
@@ -38,14 +40,24 @@ def battle_id(battle: dict) -> str:
     return hashlib.sha1(base.encode()).hexdigest()[:16]
 
 
-def _deck(jogador: dict) -> tuple[str, str, str]:
-    """(ids, nomes, níveis), alinhados e ordenados pelo id da carta; o baralho vira uma chave estável."""
+def _deck(jogador: dict) -> tuple[str, str, str, str]:
+    """(ids, nomes, níveis, níveis de evolução), alinhados e ordenados pelo id da carta.
+
+    O baralho ordenado vira uma chave estável. A evolução vem como a API informa e fica vazia
+    na carta sem evolução (o campo só existe nas cartas que têm).
+    """
     cartas = sorted(jogador.get("cards") or [], key=lambda c: c.get("id", 0))
     return (
         ";".join(str(c.get("id", "")) for c in cartas),
         ";".join(str(c.get("name", "")) for c in cartas),
         ";".join(str(c.get("level", "")) for c in cartas),
+        ";".join(_val(c.get("evolutionLevel")) for c in cartas),
     )
+
+
+def _torres(jogador: dict) -> str:
+    """Vida das torres das princesas, separada por ';'; a API manda null quando não há dado."""
+    return ";".join(str(v) for v in (jogador.get("princessTowersHitPoints") or []))
 
 
 def _val(v) -> str:
@@ -76,8 +88,8 @@ def row_from_battle(battle: dict, subject_tag: str) -> dict | None:
     parceiro = next((p for p in team if p is not eu), None)
     adversarios = battle.get("opponent") or []
     adv = adversarios[0] if adversarios else {}
-    ids, nomes, niveis = _deck(eu)
-    a_ids, a_nomes, a_niveis = _deck(adv)
+    ids, nomes, niveis, evol = _deck(eu)
+    a_ids, a_nomes, a_niveis, a_evol = _deck(adv)
     modo, arena = battle.get("gameMode") or {}, battle.get("arena") or {}
     return {
         "battle_id": battle_id(battle),
@@ -89,12 +101,15 @@ def row_from_battle(battle: dict, subject_tag: str) -> dict | None:
         "arena_name": _val(arena.get("name")),
         "is_ladder_tournament": _val(battle.get("isLadderTournament")),
         "deck_selection": _val(battle.get("deckSelection")),
+        "league_number": _val(battle.get("leagueNumber")),
         "result": _resultado(eu.get("crowns"), adv.get("crowns")),
         "crowns": _val(eu.get("crowns")),
         "opponent_crowns": _val(adv.get("crowns")),
         "starting_trophies": _val(eu.get("startingTrophies")),
         "trophy_change": _val(eu.get("trophyChange")),
         "elixir_leaked": _val(eu.get("elixirLeaked")),
+        "king_tower_hp": _val(eu.get("kingTowerHitPoints")),
+        "princess_towers_hp": _torres(eu),
         "teammate_tag": normalize_tag(parceiro["tag"]) if parceiro and parceiro.get("tag") else "",
         "opponent_count": str(len(adversarios)),
         "opponent_tag": normalize_tag(adv["tag"]) if adv.get("tag") else "",
@@ -102,8 +117,11 @@ def row_from_battle(battle: dict, subject_tag: str) -> dict | None:
         "opponent_starting_trophies": _val(adv.get("startingTrophies")),
         "opponent_trophy_change": _val(adv.get("trophyChange")),
         "opponent_elixir_leaked": _val(adv.get("elixirLeaked")),
-        "deck_ids": ids, "deck_names": nomes, "deck_levels": niveis,
+        "opponent_king_tower_hp": _val(adv.get("kingTowerHitPoints")),
+        "opponent_princess_towers_hp": _torres(adv),
+        "deck_ids": ids, "deck_names": nomes, "deck_levels": niveis, "deck_evolution_levels": evol,
         "opponent_deck_ids": a_ids, "opponent_deck_names": a_nomes, "opponent_deck_levels": a_niveis,
+        "opponent_deck_evolution_levels": a_evol,
     }
 
 

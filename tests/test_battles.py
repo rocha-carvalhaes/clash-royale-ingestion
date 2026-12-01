@@ -6,19 +6,22 @@ from clash_royale_ingestion.battles import (
 
 
 def _cards(ids):
-    return [{"id": i, "name": f"carta{i}", "level": 14} for i in ids]
+    # o campo evolutionLevel só existe nas cartas que têm evolução (amostra real do bronze)
+    return [{"id": i, "name": f"carta{i}", "level": 14, **({"evolutionLevel": 1} if i == 10 else {})} for i in ids]
 
 
 def _batalha(tempo="20261128T120000.000Z", eu="#P0Y", adv="#L2C", coroas=(2, 1), parceiro=None):
     team = [{"tag": eu, "name": "eu", "crowns": coroas[0], "startingTrophies": 5000,
-             "trophyChange": 30, "elixirLeaked": 1.5, "cards": _cards([30, 10, 20, 40, 50, 60, 70, 80])}]
+             "trophyChange": 30, "elixirLeaked": 1.5, "kingTowerHitPoints": 7728,
+             "princessTowersHitPoints": [1956, 4231], "cards": _cards([30, 10, 20, 40, 50, 60, 70, 80])}]
     if parceiro:
         team.append({"tag": parceiro, "name": "par", "crowns": coroas[0], "cards": _cards([1])})
     return {"type": "pathOfLegend", "battleTime": tempo, "isLadderTournament": False,
             "arena": {"id": 54000000, "name": "Arena"}, "gameMode": {"id": 72000006, "name": "Ladder"},
             "deckSelection": "collection", "team": team,
             "opponent": [{"tag": adv, "name": "adv", "crowns": coroas[1], "startingTrophies": 4900,
-                          "trophyChange": -30, "cards": _cards([2, 1])}]}
+                          "trophyChange": -30, "princessTowersHitPoints": None,
+                          "cards": _cards([2, 1])}], "leagueNumber": 1}
 
 
 def test_linha_basica():
@@ -29,6 +32,9 @@ def test_linha_basica():
     assert r["elixir_leaked"] == "1.5" and r["opponent_elixir_leaked"] == ""
     assert r["deck_ids"] == "10;20;30;40;50;60;70;80"  # ordenado: o baralho vira uma chave estável
     assert r["opponent_tag"] == "#L2C" and r["is_ladder_tournament"] == "false"
+    assert r["king_tower_hp"] == "7728" and r["princess_towers_hp"] == "1956;4231"
+    assert r["opponent_princess_towers_hp"] == "" and r["league_number"] == "1"
+    assert r["deck_evolution_levels"] == "1;;;;;;;"  # só a carta 10 tem evolução; vazio nas demais
     assert set(r) == set(COLUMNS)
 
 
