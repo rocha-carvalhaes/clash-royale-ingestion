@@ -82,6 +82,22 @@ class Repo:
              stats.battles_total, stats.new_battles_total, error_message, run_id),
         )
 
+    def start_publish(self, run_id: str, players_total: int) -> None:
+        self._conn.execute(
+            "INSERT INTO publish_log (run_id, started_at, status, players_total) VALUES (%s, now(), 'running', %s)",
+            (run_id, players_total),
+        )
+
+    def finish_publish(self, run_id: str, status: str, players_ok: int, players_failed: int,
+                       new_battles_total: int, bytes_total: int, error_message: str | None) -> None:
+        self._conn.execute(
+            """UPDATE publish_log
+               SET finished_at = now(), status = %s, players_ok = %s, players_failed = %s,
+                   new_battles_total = %s, bytes_total = %s, error_message = %s
+               WHERE run_id = %s""",
+            (status, players_ok, players_failed, new_battles_total, bytes_total, error_message, run_id),
+        )
+
     def close(self) -> None:
         self._conn.close()
 

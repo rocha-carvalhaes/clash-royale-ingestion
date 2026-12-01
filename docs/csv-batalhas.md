@@ -1,5 +1,7 @@
 # CSV de batalhas por jogador (issue #29)
 
+> **Público e pseudonimizado (decisão de 2026-12-01).** O arquivo fica num bucket público: **não traz nome de nenhum adversário**, e as tags de adversário e de parceiro saem como `opponent_id` e `teammate_id`, identificadores estáveis por HMAC com um segredo que só a ingestão conhece (`pseudonym.py`). O `battle_id` também deriva do segredo. A tag do próprio jogador continua só no nome do arquivo.
+
 Uma linha por batalha, do ponto de vista do jogador do arquivo (`jogador/<TAG>.csv`). Gerado por `battles.py` a partir do corpo bruto do `battlelog` (o bronze não é alterado). Campo ausente na API vira célula vazia.
 
 **Status (2026-12-01):** conferido contra **uma amostra real do bronze**: 1 objeto, 30 batalhas de um jogador, todas do modo Ladder (`type = trail`, 1 contra 1). Os 30 `battle_id` saíram únicos, `startingTrophies`, `trophyChange` e `elixirLeaked` vieram em todas as batalhas, os baralhos têm 8 cartas e o resultado pelas coroas bate com o sinal da variação de troféus em todas. **Não conferido:** outros modos de jogo, 2 contra 2 e empates (nenhum na amostra). A amostra tem dados de jogadores e não foi para o repositório. Tamanho: 30 batalhas viram cerca de 17,6 KB de CSV (cerca de 590 bytes por batalha), contra 190 KB do JSON descomprimido.
@@ -7,7 +9,7 @@ Uma linha por batalha, do ponto de vista do jogador do arquivo (`jogador/<TAG>.c
 Campo ausente na API vira célula vazia.
 
 ## Chave e deduplicação
-`battle_id` = primeiros 16 caracteres do SHA-1 de `battleTime|<tags de todos os jogadores, ordenadas>`. É a mesma nos dois lados da batalha e em coletas diferentes. Ao juntar com o arquivo existente, a linha que já estava vence (idempotente) e o resultado sai ordenado por `battle_time`.
+`battle_id` = 16 caracteres hexadecimais do HMAC-SHA256 (com o segredo) de `batalha|battleTime|<tags de todos os jogadores, ordenadas>`. É a mesma nos dois lados da batalha e em coletas diferentes. Ao juntar com o arquivo existente, a linha que já estava vence (idempotente) e o resultado sai ordenado por `battle_time`.
 
 ## Colunas
 | Coluna | Descrição |
@@ -26,12 +28,15 @@ Campo ausente na API vira célula vazia.
 | `elixir_leaked`, `opponent_elixir_leaked` | elixir vazado de cada lado, quando a API informa |
 | `king_tower_hp`, `princess_towers_hp` | vida das torres no fim da batalha, do jogador; nas princesas, lista separada por `;` (vazia quando a API manda `null`, o significado exato disso ainda não foi confirmado) |
 | `opponent_king_tower_hp`, `opponent_princess_towers_hp` | o mesmo para o primeiro adversário |
-| `teammate_tag` | parceiro, em batalhas 2 contra 2 (vazio em 1 contra 1) |
+| `teammate_id` | parceiro (identificador pseudonimizado), em batalhas 2 contra 2; vazio em 1 contra 1 |
 | `opponent_count` | número de adversários na batalha |
-| `opponent_tag`, `opponent_name` | **primeiro** adversário (em 2 contra 2 o segundo não aparece nas colunas) |
+| `opponent_id` | **primeiro** adversário, como identificador pseudonimizado (em 2 contra 2 o segundo não aparece nas colunas). **Não há nome.** |
 | `opponent_starting_trophies`, `opponent_trophy_change` | troféus do primeiro adversário |
 | `deck_ids`, `deck_names`, `deck_levels`, `deck_evolution_levels` | cartas do jogador, **ordenadas pelo id da carta** e separadas por `;`, listas alinhadas. A evolução vem como a API informa (1 ou 2 nas cartas que têm; vazio nas demais); o significado de cada valor ainda não foi confirmado |
 | `opponent_deck_ids`, `opponent_deck_names`, `opponent_deck_levels`, `opponent_deck_evolution_levels` | o mesmo para o primeiro adversário |
+
+## Como o arquivo é publicado
+`python -m clash_royale_ingestion.publish` (`publish.py`) lê os objetos do bronze de cada jogador, transforma, junta pelo `battle_id` com o `jogador/<TAG>.csv` que já existe e grava no bucket público com `Cache-Control: public, max-age=300`. É incremental: o objeto publicado guarda no metadado `processed_until` a hora do último objeto do bronze processado, e a rodada seguinte relê só do que veio dali em diante (a hora da marca entra de novo, por segurança). O histórico já publicado nunca se perde, mesmo que o bronze mude. Roda na VM depois de cada coleta e deixa uma linha em `publish_log`. Primeira rodada e criação do bucket: `deploy/primeira-rodada-cloudshell.md`.
 
 ## Limites conhecidos
 - Em 2 contra 2, só o primeiro adversário e o parceiro (por tag) entram na linha; o baralho do parceiro e do segundo adversário não.
