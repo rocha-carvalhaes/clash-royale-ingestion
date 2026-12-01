@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 from .pseudonym import Pseudonymizer
 from .tags import normalize_tag
+from .tags import normalize_tag
 
 COLUMNS = [
     "battle_id", "battle_time", "type", "game_mode_id", "game_mode_name", "arena_id", "arena_name",
@@ -136,6 +137,31 @@ def rows_from_body(body: bytes, subject_tag: str, ident: Pseudonymizer) -> list[
         return []
     linhas = (row_from_battle(b, subject_tag, ident) for b in battles if isinstance(b, dict))
     return [r for r in linhas if r is not None]
+
+
+def player_name(body: bytes, subject_tag: str) -> tuple[str, str] | None:
+    """(battleTime, nome) do jogador na batalha mais recente do corpo; None se não houver nome.
+
+    O nome é do próprio jogador do arquivo (não de adversário nem de parceiro) e vai para
+    `jogador/<TAG>.json`, nunca para o CSV.
+    """
+    try:
+        battles = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(battles, list):
+        return None
+    alvo = normalize_tag(subject_tag)
+    melhor: tuple[str, str] | None = None
+    for b in battles:
+        if not isinstance(b, dict):
+            continue
+        for p in b.get("team") or []:
+            if isinstance(p, dict) and normalize_tag(str(p.get("tag", ""))) == alvo and p.get("name"):
+                candidato = (str(b.get("battleTime", "")), str(p["name"]))
+                if melhor is None or candidato[0] > melhor[0]:
+                    melhor = candidato
+    return melhor
 
 
 def merge_rows(existentes: list[dict], novas: list[dict]) -> list[dict]:
