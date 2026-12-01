@@ -4,7 +4,8 @@ Lê os objetos do bronze (um por coleta, com as últimas ~30 batalhas), transfor
 (já pseudonimizado), junta pelo `battle_id` com o `jogador/<TAG>.csv` que já existe e grava de volta.
 É idempotente e incremental: o objeto publicado guarda no metadado `processed_until` a hora do último
 objeto do bronze processado, e a próxima rodada só relê o que veio dali em diante (com a mesma hora
-incluída, por segurança; a junção por `battle_id` absorve a repetição).
+incluída, por segurança; a junção por `battle_id` absorve a repetição). Quem ainda não tem batalhas
+não ganha CSV: a marca fica num objeto vazio `estado/<TAG>`, que a página não lê.
 
 Uso:
   python -m clash_royale_ingestion.publish                 # jogadores ativos da watchlist (Neon)
@@ -39,6 +40,11 @@ RE_OBJETO = re.compile(r"dt=(\d{4}-\d{2}-\d{2})/hr=(\d{2})/tag=([^/]+)/[^/]+\.js
 
 def objeto_publico(tag: str) -> str:
     return f"jogador/{tag_for_path(tag)}.csv"
+
+
+def objeto_estado(tag: str) -> str:
+    """Guarda a marca de quem ainda não tem CSV (jogador sem batalhas)."""
+    return f"estado/{tag_for_path(tag)}"
 
 
 def hora_do_objeto(nome: str) -> tuple[datetime, str] | None:
@@ -99,14 +105,22 @@ def _watermark(metadados: dict[str, str]) -> datetime | None:
     return datetime.fromisoformat(bruto) if bruto else None
 
 
+def _ler_publicado(publico: Store, tag: str) -> tuple[tuple[bytes, dict[str, str]] | None, datetime | None]:
+    """(CSV publicado ou None, marca). Sem CSV, a marca vem do objeto de estado, se houver."""
+    csv_publicado = publico.read_if_exists(objeto_publico(tag))
+    if csv_publicado:
+        return csv_publicado, _watermark(csv_publicado[1])
+    estado = publico.read_if_exists(objeto_estado(tag))
+    return None, _watermark(estado[1]) if estado else None
+
+
 def publicar_jogador(bronze: Store, publico: Store, tag: str, ident: Pseudonymizer,
                      por_tag: dict[str, list[tuple[datetime, str]]], dry_run: bool = False) -> ResultadoJogador:
     """Atualiza o CSV de um jogador. `por_tag` vem de `listar_bronze` (pode estar incompleto: só o necessário)."""
     nome_csv = objeto_publico(tag)
     resultado = ResultadoJogador(tag=normalize_tag(tag))
-    existente = publico.read_if_exists(nome_csv)
+    existente, marca = _ler_publicado(publico, tag)
     linhas_existentes = from_csv(existente[0].decode("utf-8")) if existente else []
-    marca = _watermark(existente[1]) if existente else None
 
     objetos = [(q, n) for q, n in por_tag.get(tag_for_path(tag), []) if marca is None or q >= marca]
     novas: list[dict] = []
@@ -131,16 +145,18 @@ def publicar_jogador(bronze: Store, publico: Store, tag: str, ident: Pseudonymiz
                 nome_csv, dados, content_type="text/csv; charset=utf-8", cache_control=CACHE_CONTROL,
                 metadata={"processed_until": (ultimo or datetime.now(timezone.utc)).isoformat()},
             )
+    elif not juntas and ultimo != marca and not dry_run:
+        publico.write(
+            objeto_estado(tag), b"", content_type="text/plain", cache_control="no-store",
+            metadata={"processed_until": ultimo.isoformat()},
+        )
     return resultado
 
 
 def publicar(bronze: Store, publico: Store, tags: list[str], ident: Pseudonymizer, dry_run: bool = False) -> Resumo:
     """Publica todas as tags. A falha de uma não impede as outras."""
     resumo = Resumo()
-    marcas: list[datetime | None] = []
-    for tag in tags:
-        existente = publico.read_if_exists(objeto_publico(tag))
-        marcas.append(_watermark(existente[1]) if existente else None)
+    marcas = [_ler_publicado(publico, tag)[1] for tag in tags]
     desde = None if any(m is None for m in marcas) else min(m for m in marcas if m is not None)
     por_tag = listar_bronze(bronze, desde)
     for tag in tags:

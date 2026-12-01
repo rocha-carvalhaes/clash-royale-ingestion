@@ -16,7 +16,7 @@ Atualizado no computador, com acesso ao GCP. A visão do projeto inteiro está e
 - Ciclo de vida do bucket público (decisão de 2026-12-01): **nenhuma regra**; fica a exclusão reversível de 7 dias.
 - Primeira rodada feita e site publicado com dados reais (`VITE_DADOS_URL` definida no `data-royale`).
 - Job na VM: cron às 06:10 UTC, tabela `publish_log` no Neon. **A primeira execução automática (2026-12-02) ainda não foi conferida.**
-- Um jogador da watchlist vem com `battlelog` vazio em todas as coletas e não gera arquivo; a tag foi confirmada pelo usuário (jogador inativo). Ver #33.
+- Um jogador da watchlist vem com `battlelog` vazio em todas as coletas e não gera arquivo; a tag foi confirmada pelo usuário (jogador inativo). A correção para não reler o bronze (#33) está escrita; falta mesclar e atualizar a VM.
 - Modos conferidos no bronze real: Ladder, um ranqueado 1 contra 1 e 2 contra 2. Sem empates na amostra.
 
 ## O que fazer aqui (ordem)
