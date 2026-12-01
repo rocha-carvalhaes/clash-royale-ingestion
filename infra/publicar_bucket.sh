@@ -2,7 +2,7 @@
 # Cria (ou confere) o bucket PÚBLICO dos CSV por jogador (issue #29). Pode rodar de novo sem problema.
 #
 # Uso:  bash infra/publicar_bucket.sh <projeto> <bucket> <origem-da-pagina> [regiao]
-# Ex.:  bash infra/publicar_bucket.sh clash-royale-ingestion data-royale-dados https://rocha-carvalhaes.github.io southamerica-east1
+# Ex.:  bash infra/publicar_bucket.sh clash-royale-ingestion data-royale-public https://rocha-carvalhaes.github.io us-central1
 #
 # O que faz:
 #   1. cria o bucket com acesso uniforme (sem ACL por objeto);
@@ -15,7 +15,7 @@ set -euo pipefail
 PROJETO=${1:?informe o projeto}
 BUCKET=${2:?informe o nome do bucket (único no mundo)}
 ORIGEM=${3:?informe a origem da página, por exemplo https://conta.github.io}
-REGIAO=${4:-southamerica-east1}
+REGIAO=${4:-us-central1}
 
 if ! gcloud storage buckets describe "gs://${BUCKET}" --project "${PROJETO}" >/dev/null 2>&1; then
   gcloud storage buckets create "gs://${BUCKET}" --project "${PROJETO}" --location "${REGIAO}" \

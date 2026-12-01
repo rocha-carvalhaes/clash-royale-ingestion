@@ -130,3 +130,54 @@ def test_listar_bronze_so_pega_os_dias_pedidos():
     grupos = listar_bronze(bronze, hoje.replace(hour=0, minute=0, second=0, microsecond=0))
     nomes = [n for _, n in grupos["P0Y"]]
     assert novo in nomes and antigo not in nomes
+
+
+def test_jogador_sem_batalhas_guarda_o_avanco_sem_criar_csv():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [])
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert not resumo.falhas and not resumo.jogadores[0].gravou
+    assert list(publico.objetos) == ["estado/P0Y"]
+    assert publico.objetos["estado/P0Y"][1]["processed_until"].startswith("2026-11-28T06:00")
+    publico.escritas.clear()
+    publicar(bronze, publico, ["#P0Y"], IDENT)           # nada novo: não regrava o estado
+    assert publico.escritas == []
+
+
+def test_jogador_sem_batalhas_nao_faz_reler_nem_listar_o_bronze_inteiro():
+    class Registra(MemoryStore):
+        def list(self, prefix):
+            self.prefixos.append(prefix)
+            return super().list(prefix)
+
+    bronze, publico = Registra(), MemoryStore()
+    bronze.prefixos = []
+    hoje = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    velho = _coleta(bronze, "2026-11-19", "06", "P0Y", [])
+    _coleta(bronze, hoje, "00", "P0Y", [], sufixo="b")
+    _coleta(bronze, hoje, "00", "L2C", [_batalha("20261128T050000.000Z", eu="#L2C", adv="#P0Y")])
+    publicar(bronze, publico, ["#P0Y", "#L2C"], IDENT)
+    bronze.prefixos.clear()
+    bronze.falhar_na_leitura.add(velho)
+    resumo = publicar(bronze, publico, ["#P0Y", "#L2C"], IDENT)
+    assert not resumo.falhas and BASE_BRONZE not in bronze.prefixos
+
+
+def test_jogador_que_volta_a_jogar_ganha_csv_e_passa_a_usar_a_marca_dele():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [])
+    publicar(bronze, publico, ["#P0Y"], IDENT)
+    _coleta(bronze, "2026-11-29", "06", "P0Y", [_batalha("20261129T050000.000Z")], sufixo="b")
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
+    assert resumo.jogadores[0].linhas == 1 and resumo.jogadores[0].gravou
+    assert publico.objetos["jogador/P0Y.csv"][1]["processed_until"].startswith("2026-11-29T06:00")
+    publico.escritas.clear()
+    publicar(bronze, publico, ["#P0Y"], IDENT)           # o estado antigo não faz regravar nada
+    assert publico.escritas == []
+
+
+def test_dry_run_nao_grava_estado():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _coleta(bronze, "2026-11-28", "06", "P0Y", [])
+    publicar(bronze, publico, ["#P0Y"], IDENT, dry_run=True)
+    assert publico.objetos == {}

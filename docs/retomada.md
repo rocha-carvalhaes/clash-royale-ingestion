@@ -1,26 +1,30 @@
 # Retomada: ingestão e dados (2026-12-01)
 
-Escrito ao fim de uma sessão na nuvem, sem acesso ao GCP, ao computador do usuário nem a configurações do GitHub. **O documento completo e a visão do projeto inteiro estão em `data-royale/docs/retomada.md`** (repositório da página); leia-o primeiro. Aqui, só o que é deste repositório. A fonte da verdade são as issues abertas.
+Atualizado no computador, com acesso ao GCP. A visão do projeto inteiro está em `data-royale/docs/retomada.md` (repositório da página). Aqui, só o que é deste repositório. **A fonte da verdade são as issues abertas e os comentários delas.**
 
 ## Decisões do usuário (2026-12-01)
 - **Bucket público do Google (opção A)** para os CSV por jogador; **sem servidor intermediário**. O servidor que o usuário já tem para outro app **está fora do projeto**.
 - Proteções do bucket: leitura pública **sem listagem** (permissão de baixar pelo nome, sem listar; confirmar o papel exato do Google ao criar), `Cache-Control` curto nos arquivos, **alerta de orçamento** no Google Cloud e CORS só para o domínio da página. Se o tráfego ou o custo incomodar, o próximo passo é um CDN na frente (a página só troca o `VITE_DADOS_URL`).
 - **Pseudonimizar os adversários no CSV público:** `opponent_name` sai; `opponent_tag` e `teammate_tag` viram um identificador estável por HMAC com um segredo guardado só no ambiente da ingestão (hash simples seria reversível). A tag do próprio jogador continua no nome do arquivo. O segredo precisa ser mantido (se mudar, os identificadores novos deixam de bater com os antigos).
-- O **job roda na VM depois de cada coleta** (não é manual); o Cloud Shell serve só para a primeira rodada e para criar o bucket. O usuário ainda não tem acesso ao computador, mas tem o app do Google Cloud e o Neon no celular.
+- O **job roda na VM depois de cada coleta** (não é manual).
 - O endpoint de **cadastro de tags (#18, #12)** continua sendo uma função serverless que só enfileira, não o servidor existente.
 
 ## Estado
 - A ingestão (cron, bronze no GCS, controle no Neon, monitoramento) está de pé.
-- **`battles.py`** (transformação do `battlelog` bruto em linhas de CSV, chave `battle_id`, junção idempotente) e `docs/csv-batalhas.md` foram escritos e conferidos com **uma amostra real de 30 batalhas de um jogador** (Ladder, 1 contra 1). **Verifique se estão na `main`:** ficaram na branch `ccr-c5f7d48f-s7pj7e` (commits `8c5b8d8` e `b19c2c4`), sem PR aberto no momento da escrita.
-- A página (`data-royale`) já lê o CSV e mostra resumo, batalhas, vazamento de elixir e exportação; falta o bucket.
+- Bucket público `data-royale-public` (`us-central1`) criado: leitura pelo nome, sem listagem, CORS só para a página. Segredo `pseudonym-secret` no Secret Manager.
+- Alerta de orçamento de R$ 5 por mês no projeto (avisos em 50 %, 90 % e 100 %).
+- Ciclo de vida do bucket público (decisão de 2026-12-01): **nenhuma regra**; fica a exclusão reversível de 7 dias.
+- Primeira rodada feita e site publicado com dados reais (`VITE_DADOS_URL` definida no `data-royale`).
+- Job na VM: cron às 06:10 UTC, tabela `publish_log` no Neon. **A primeira execução automática (2026-12-02) ainda não foi conferida.**
+- Um jogador da watchlist vem com `battlelog` vazio em todas as coletas e não gera arquivo; a tag foi confirmada pelo usuário (jogador inativo). A correção para não reler o bronze (#33) está escrita; falta mesclar e atualizar a VM.
+- Modos conferidos no bronze real: Ladder, um ranqueado 1 contra 1 e 2 contra 2. Sem empates na amostra.
 
 ## O que fazer aqui (ordem)
-1. **#29, o job está escrito (`publish.py`, 10 testes com GCS simulado) mas ainda não rodou contra o bronze real.** Falta: criar o bucket público e rodar a primeira rodada (**passo a passo para o Cloud Shell em `deploy/primeira-rodada-cloudshell.md`**, que não exige o computador); conferir a saída real (sem nome nem tag de adversário no CSV publicado, `processed_until` nos metadados); ligar à VM (variáveis `PUBLIC_BUCKET` e `PSEUDONYM_SECRET`, permissão `objectAdmin` da conta da VM no bucket público, tabela `publish_log` aplicada no Neon, segunda linha do `deploy/crontab.example`); estimar o custo e criar o alerta de orçamento.
-2. **Pseudonimização (feita no código, `pseudonym.py`):** guardar o segredo no Secret Manager e **nunca trocá-lo**. A página (`data-royale`) precisa deixar de ler `opponent_name`, que não existe mais no CSV (já feito em PR separado: conferir que foi mesclado antes de publicar o bucket).
-3. **Conferir as colunas** com outros modos de jogo, 2 contra 2 e empates; confirmar o significado de `evolutionLevel` e do `null` em `princessTowersHitPoints`.
+1. **#29:** conferir a execução automática (`/var/log/clash-royale-publish.log` na VM, `publish_log` no Neon, data dos objetos no bucket).
+2. **#32:** depois de conferida a execução automática, dar à conta da VM só as permissões nos dois buckets e, por último, remover o papel Editor (com autorização do usuário) e testar na hora.
+3. **Conferir as colunas** com empates e outros modos; confirmar o significado de `evolutionLevel` e do `null` em `princessTowersHitPoints`.
 4. **#13 (VM liga e desliga) e #16 (watchlist aberta):** a API devolve só ~30 batalhas por coleta; coleta diária perde as do meio de quem joga mais que isso (`monitoring.battle_gaps` mede).
 5. **#18 (pedido de entrada na watchlist):** endpoint que só enfileira (formato, limite, captcha); a validação de existência do jogador é feita aqui, do IP cadastrado na chave da API.
-6. Depois do bucket: definir `VITE_DADOS_URL` como variável de Actions no `data-royale` (o `pages.yml` já a repassa) e conferir o site publicado.
 
 ## Cuidados
 - **Nunca commitar amostras do bronze** (nomes e tags de jogadores), token, DSN ou URL de ping.
