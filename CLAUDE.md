@@ -23,6 +23,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - `storage.py`: `BronzeWriter` grava o corpo como veio (sem reserializar), comprimido, com `if_generation_match=0` (nunca sobrescreve).
 - `paths.py`: nome do objeto `bronze/clash_royale/battlelog/dt=YYYY-MM-DD/hr=HH/tag=<TAG>/<fetch_id>.json.gz` (sempre em UTC).
 - `repo.py`: acesso ao Postgres (`Repo`), reconexão com retry (`connect_with_retry`) e `battle_stats` (só leitura do corpo para contar batalhas).
+- `battles.py`: transforma o corpo bruto do `battlelog` em linhas de CSV por batalha (chave `battle_id`, junção idempotente); colunas em `docs/csv-batalhas.md` (issue #29, falta o job que lê o GCS e publica no bucket público).
 - `tags.py`: normalização/codificação de tags (`#ABC` ↔ `%23ABC` na URL, sem `#` no caminho do GCS).
 - `healthcheck.py`: pings `/start` e `/<exit_code>` ao Healthchecks.io; falha de rede nunca derruba a ingestão.
 - `config.py`: `Config.from_env()`. Variáveis obrigatórias: `CLASH_ROYALE_API_TOKEN`, `NEON_DSN`, `GCS_BUCKET`.
