@@ -1,126 +1,24 @@
 # clash-royale-ingestion
 
-**Guarda as batalhas que a API do Clash Royale esquece e entrega o histórico pronto para a página.**
-*Keeps the battles the Clash Royale API forgets and hands the history to the page, ready to read.*
+**Keeps the battles the Clash Royale API forgets and hands the history to the page, ready to read.**
+*Guarda as batalhas que a API do Clash Royale esquece e entrega o histórico pronto para a página.*
 
-[Português](#português) · [English](#english)
-
-```mermaid
-flowchart LR
-  API[API do jogo / Game API] -->|a cada ciclo / each cycle| COL[Coleta / Collect<br/>VM e2-micro]
-  COL -->|corpo bruto, gzip / raw body, gzip| B[(bronze<br/>GCS privado / private)]
-  COL -->|controle e monitoramento / control and monitoring| N[(Neon<br/>Postgres)]
-  B --> PUB[Publicação / Publish]
-  PUB -->|CSV e JSON por jogador / CSV and JSON per player| P[(bucket público / public bucket)]
-  P --> W[Página / Page: data-royale]
-  N --> M[Painel / Dashboard]
-```
-
----
-
-## Português
-
-### O que é
-- A API só devolve as últimas **~30 batalhas** de cada jogador. Quem joga bastante perde o resto.
-- Este repositório **coleta, guarda o dado bruto sem alterar** e **publica** um arquivo por jogador que a página lê.
-- Roda numa VM gratuita do Google Cloud, com custo líquido de **R$ 0**.
-
-### O que roda e quando
-
-| Job | Faz | Quando hoje |
-|---|---|---|
-| **Coleta** (`main`) | Consulta o `battlelog` de cada jogador da watchlist e grava o corpo bruto no bronze | 1× por dia, 06:00 UTC |
-| **Publicação** (`publish`) | Transforma o bronze em CSV, pseudonimiza, junta com o que já existe e grava no bucket público | 1× por dia, 06:10 UTC |
-| **Monitoramento** | Views no Neon (`monitoring.*`) para o painel, mais Healthchecks.io para "não rodou" | contínuo |
-
-> **Em mudança:** a coleta passa a ser **adaptativa** (de hora em hora para quem joga, a cada 15 min para quem joga muito, e cada vez mais espaçada para quem parou), para a página ficar sempre atual. Plano em [`data-royale#51`](https://github.com/rocha-carvalhaes/data-royale/issues/51).
-
-### O que sai daqui
-
-| Arquivo | Onde | Conteúdo |
-|---|---|---|
-| `bronze/clash_royale/battlelog/dt=…/hr=…/tag=…/<id>.json.gz` | bucket **privado** | Corpo bruto da API, exatamente como veio. Nunca é sobrescrito. |
-| `jogador/<TAG>.csv` | bucket **público** | Uma linha por batalha (35 colunas, ver [`docs/csv-batalhas.md`](docs/csv-batalhas.md)). |
-| `jogador/<TAG>.json` | bucket **público** | `{"name": "…"}`, o nome do próprio jogador. |
-
-O arquivo público é **incremental e idempotente**: a junção usa o `battle_id`, então rodar duas vezes não duplica nada, e o histórico já publicado nunca se perde.
-
-### Privacidade
-- **Adversários não têm nome nem tag** nos arquivos públicos: viram um identificador estável por **HMAC**, com um segredo guardado no Secret Manager.
-- ⚠️ O segredo **não pode ser trocado**: os identificadores novos deixariam de bater com os antigos.
-- O bucket público tem leitura pelo nome, **sem listagem**, e CORS só para o site.
-- Nunca vão para o git: token da API, DSN do Neon, URL do Healthchecks, segredo da pseudonimização e amostras do bronze.
-
-### Monitoramento e custo
-
-| O quê | Como |
-|---|---|
-| Saúde da coleta | `monitoring.ingestion_status` (Healthy, Degraded, Failing, Overdue) |
-| Histórico de execuções | `monitoring.run_summary`, `fetch_daily`, `player_health` |
-| Batalhas possivelmente perdidas | `monitoring.battle_gaps` |
-| Alerta de "não rodou" | Healthchecks.io |
-| Custo | views no BigQuery (`sql/costs.bigquery.sql`); alerta de orçamento de R$ 5 por mês |
-
-Custo líquido medido nos últimos 30 dias: **R$ 0** (a VM `e2-micro` cabe no nível gratuito). A VM é acessada **só pelo túnel IAP**; o SSH aberto para a internet foi fechado.
-
-### Rodando local
-```bash
-python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
-pytest                                   # sem rede nem banco
-python -m clash_royale_ingestion.main    # uma coleta (exige as variáveis do .env.example)
-python -m clash_royale_ingestion.publish --dry-run   # mostra o que publicaria, sem gravar
-```
-`main` termina com **0** (ok), **1** (falha parcial) ou **2** (fatal, por exemplo 403 de IP não autorizado). O `publish` usa os mesmos códigos.
-
-### Implantar
-1. `PROJECT=… BUCKET=… ./infra/provision.sh`: IP estático, VM `e2-micro` e bucket do bronze com ciclo de vida.
-2. Cadastrar o IP da VM em developer.clashroyale.com (a chave é presa a ele).
-3. `bash infra/publicar_bucket.sh <projeto> <bucket> <origem-da-página>`: bucket público e CORS. O segredo da pseudonimização vai para o Secret Manager; a primeira rodada está em [`deploy/primeira-rodada-cloudshell.md`](deploy/primeira-rodada-cloudshell.md).
-4. Aplicar `sql/schema.sql` e depois `sql/monitoring.sql` no Neon; inserir as tags em `players_watchlist`.
-5. Na VM: clonar, criar o venv, copiar `.env.example` para `.env` e instalar o cron ([`deploy/crontab.example`](deploy/crontab.example)).
-
-Toda mudança no Google Cloud ou na VM entra em [`docs/mudancas-gcp.md`](docs/mudancas-gcp.md), com como investigar e como desfazer.
-
-### Estrutura
-```
-src/clash_royale_ingestion/
-  main.py        orquestra a coleta e grava run_log
-  api.py         cliente da API (limite de ritmo, retentativas)
-  storage.py     grava o bruto no bronze, sem sobrescrever
-  battles.py     bruto → linhas de CSV
-  publish.py     CSV e JSON no bucket público (incremental)
-  pseudonym.py   HMAC dos adversários
-  repo.py        Postgres (watchlist, fetch_log, run_log, publish_log)
-sql/             schema, views de monitoramento e de custo
-infra/ deploy/   provisionamento e cron
-docs/            formato do CSV, mudanças no GCP, retomada
-tests/           pytest
-```
-
-### Onde estamos
-
-- [x] Coleta diária, bronze, controle e monitoramento
-- [x] Publicação de CSV e JSON por jogador, com adversários pseudonimizados
-- [x] ~57 jogadores na watchlist, a VM sem papel no projeto e sem SSH aberto
-- [ ] **Coleta adaptativa** e publicação encadeada ([#42](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/42), [#44](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/44))
-- [ ] **Reconciliação** bronze → CSV, contrato do CSV e alertas ([#45](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/45), [#46](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/46), [#47](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/47))
-- [ ] **Pedido de tag nova** pela página, com coleta na hora ([#18](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/18))
-- [ ] Warehouse com dbt (repositório `data-royale-warehouse`, ainda não criado)
-
-Convenções, decisões e o registro de trabalho estão no [`CLAUDE.md`](CLAUDE.md) e em [`docs/retomada.md`](docs/retomada.md). Código, comentários e commits em português; identificadores em inglês.
-
-### Repositórios do projeto
-
-| Repositório | Papel |
-|---|---|
-| **`clash-royale-ingestion`** (este) | Coleta, publicação, custos e monitoramento |
-| [`data-royale`](https://github.com/rocha-carvalhaes/data-royale) | A página |
-| `data-royale-warehouse` | Warehouse com dbt (ainda não criado) |
+[English](#english) · [Português](#português)
 
 ---
 
 ## English
+
+```mermaid
+flowchart LR
+  API[Game API] -->|each cycle| COL[Collect<br/>e2-micro VM]
+  COL -->|raw body, gzip| B[(bronze<br/>private GCS)]
+  COL -->|control and monitoring| N[(Neon<br/>Postgres)]
+  B --> PUB[Publish]
+  PUB -->|CSV and JSON per player| P[(public bucket)]
+  P --> W[data-royale page]
+  N --> M[Monitoring dashboard]
+```
 
 ### What it is
 - The API returns only each player's last **~30 battles**. Heavy players lose the rest.
@@ -219,6 +117,119 @@ Conventions, decisions and the work log are in [`CLAUDE.md`](CLAUDE.md) and [`do
 | **`clash-royale-ingestion`** (this one) | Collection, publishing, costs and monitoring |
 | [`data-royale`](https://github.com/rocha-carvalhaes/data-royale) | The page |
 | `data-royale-warehouse` | dbt warehouse (not created yet) |
+
+---
+
+## Português
+
+```mermaid
+flowchart LR
+  API[API do jogo] -->|a cada ciclo| COL[Coleta<br/>VM e2-micro]
+  COL -->|corpo bruto, gzip| B[(bronze<br/>GCS privado)]
+  COL -->|controle e monitoramento| N[(Neon<br/>Postgres)]
+  B --> PUB[Publicação]
+  PUB -->|CSV e JSON por jogador| P[(bucket público)]
+  P --> W[Página data-royale]
+  N --> M[Painel de monitoramento]
+```
+
+### O que é
+- A API só devolve as últimas **~30 batalhas** de cada jogador. Quem joga bastante perde o resto.
+- Este repositório **coleta, guarda o dado bruto sem alterar** e **publica** um arquivo por jogador que a página lê.
+- Roda numa VM gratuita do Google Cloud, com custo líquido de **R$ 0**.
+
+### O que roda e quando
+
+| Job | Faz | Quando hoje |
+|---|---|---|
+| **Coleta** (`main`) | Consulta o `battlelog` de cada jogador da watchlist e grava o corpo bruto no bronze | 1× por dia, 06:00 UTC |
+| **Publicação** (`publish`) | Transforma o bronze em CSV, pseudonimiza, junta com o que já existe e grava no bucket público | 1× por dia, 06:10 UTC |
+| **Monitoramento** | Views no Neon (`monitoring.*`) para o painel, mais Healthchecks.io para "não rodou" | contínuo |
+
+> **Em mudança:** a coleta passa a ser **adaptativa** (de hora em hora para quem joga, a cada 15 min para quem joga muito, e cada vez mais espaçada para quem parou), para a página ficar sempre atual. Plano em [`data-royale#51`](https://github.com/rocha-carvalhaes/data-royale/issues/51).
+
+### O que sai daqui
+
+| Arquivo | Onde | Conteúdo |
+|---|---|---|
+| `bronze/clash_royale/battlelog/dt=…/hr=…/tag=…/<id>.json.gz` | bucket **privado** | Corpo bruto da API, exatamente como veio. Nunca é sobrescrito. |
+| `jogador/<TAG>.csv` | bucket **público** | Uma linha por batalha (35 colunas, ver [`docs/csv-batalhas.md`](docs/csv-batalhas.md)). |
+| `jogador/<TAG>.json` | bucket **público** | `{"name": "…"}`, o nome do próprio jogador. |
+
+O arquivo público é **incremental e idempotente**: a junção usa o `battle_id`, então rodar duas vezes não duplica nada, e o histórico já publicado nunca se perde.
+
+### Privacidade
+- **Adversários não têm nome nem tag** nos arquivos públicos: viram um identificador estável por **HMAC**, com um segredo guardado no Secret Manager.
+- ⚠️ O segredo **não pode ser trocado**: os identificadores novos deixariam de bater com os antigos.
+- O bucket público tem leitura pelo nome, **sem listagem**, e CORS só para o site.
+- Nunca vão para o git: token da API, DSN do Neon, URL do Healthchecks, segredo da pseudonimização e amostras do bronze.
+
+### Monitoramento e custo
+
+| O quê | Como |
+|---|---|
+| Saúde da coleta | `monitoring.ingestion_status` (Healthy, Degraded, Failing, Overdue) |
+| Histórico de execuções | `monitoring.run_summary`, `fetch_daily`, `player_health` |
+| Batalhas possivelmente perdidas | `monitoring.battle_gaps` |
+| Alerta de "não rodou" | Healthchecks.io |
+| Custo | views no BigQuery (`sql/costs.bigquery.sql`); alerta de orçamento de R$ 5 por mês |
+
+Custo líquido medido nos últimos 30 dias: **R$ 0** (a VM `e2-micro` cabe no nível gratuito). A VM é acessada **só pelo túnel IAP**; o SSH aberto para a internet foi fechado.
+
+### Rodando local
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[dev]'
+pytest                                   # sem rede nem banco
+python -m clash_royale_ingestion.main    # uma coleta (exige as variáveis do .env.example)
+python -m clash_royale_ingestion.publish --dry-run   # mostra o que publicaria, sem gravar
+```
+`main` termina com **0** (ok), **1** (falha parcial) ou **2** (fatal, por exemplo 403 de IP não autorizado). O `publish` usa os mesmos códigos.
+
+### Implantar
+1. `PROJECT=… BUCKET=… ./infra/provision.sh`: IP estático, VM `e2-micro` e bucket do bronze com ciclo de vida.
+2. Cadastrar o IP da VM em developer.clashroyale.com (a chave é presa a ele).
+3. `bash infra/publicar_bucket.sh <projeto> <bucket> <origem-da-página>`: bucket público e CORS. O segredo da pseudonimização vai para o Secret Manager; a primeira rodada está em [`deploy/primeira-rodada-cloudshell.md`](deploy/primeira-rodada-cloudshell.md).
+4. Aplicar `sql/schema.sql` e depois `sql/monitoring.sql` no Neon; inserir as tags em `players_watchlist`.
+5. Na VM: clonar, criar o venv, copiar `.env.example` para `.env` e instalar o cron ([`deploy/crontab.example`](deploy/crontab.example)).
+
+Toda mudança no Google Cloud ou na VM entra em [`docs/mudancas-gcp.md`](docs/mudancas-gcp.md), com como investigar e como desfazer.
+
+### Estrutura
+```
+src/clash_royale_ingestion/
+  main.py        orquestra a coleta e grava run_log
+  api.py         cliente da API (limite de ritmo, retentativas)
+  storage.py     grava o bruto no bronze, sem sobrescrever
+  battles.py     bruto → linhas de CSV
+  publish.py     CSV e JSON no bucket público (incremental)
+  pseudonym.py   HMAC dos adversários
+  repo.py        Postgres (watchlist, fetch_log, run_log, publish_log)
+sql/             schema, views de monitoramento e de custo
+infra/ deploy/   provisionamento e cron
+docs/            formato do CSV, mudanças no GCP, retomada
+tests/           pytest
+```
+
+### Onde estamos
+
+- [x] Coleta diária, bronze, controle e monitoramento
+- [x] Publicação de CSV e JSON por jogador, com adversários pseudonimizados
+- [x] ~57 jogadores na watchlist, a VM sem papel no projeto e sem SSH aberto
+- [ ] **Coleta adaptativa** e publicação encadeada ([#42](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/42), [#44](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/44))
+- [ ] **Reconciliação** bronze → CSV, contrato do CSV e alertas ([#45](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/45), [#46](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/46), [#47](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/47))
+- [ ] **Pedido de tag nova** pela página, com coleta na hora ([#18](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/18))
+- [ ] Warehouse com dbt (repositório `data-royale-warehouse`, ainda não criado)
+
+Convenções, decisões e o registro de trabalho estão no [`CLAUDE.md`](CLAUDE.md) e em [`docs/retomada.md`](docs/retomada.md). Código, comentários e commits em português; identificadores em inglês.
+
+### Repositórios do projeto
+
+| Repositório | Papel |
+|---|---|
+| **`clash-royale-ingestion`** (este) | Coleta, publicação, custos e monitoramento |
+| [`data-royale`](https://github.com/rocha-carvalhaes/data-royale) | A página |
+| `data-royale-warehouse` | Warehouse com dbt (ainda não criado) |
 
 ---
 
