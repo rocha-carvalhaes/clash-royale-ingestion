@@ -14,7 +14,8 @@ Uso:
   python -m clash_royale_ingestion.publish                 # jogadores ativos da watchlist (Neon)
   python -m clash_royale_ingestion.publish --tags A,B      # só estas tags (não precisa do Neon)
   python -m clash_royale_ingestion.publish --dry-run       # mostra o que faria, sem gravar
-Variáveis: GCS_BUCKET (bronze), PUBLIC_BUCKET, PSEUDONYM_SECRET e, sem --tags, NEON_DSN.
+Variáveis: GCS_BUCKET (bronze), PUBLIC_BUCKET, PSEUDONYM_SECRET e, sem --tags, NEON_DSN. Opcional: HEALTHCHECK_PUBLISH_URL
+(Healthchecks.io: avisa se a publicação não rodou ou falhou; não vale para --dry-run).
 Saída: 0 sucesso, 1 falha parcial (algum jogador falhou), 2 fatal.
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from .battles import from_csv, merge_rows, player_name, rows_from_body, to_csv
+from .healthcheck import Healthcheck
 from .pseudonym import Pseudonymizer
 from .stores import GcsStore, Store
 from .tags import normalize_tag, tag_for_path
@@ -299,14 +301,29 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+    # Healthchecks.io (issue #47): avisa se a publicação não rodou ou falhou. Simulação não conta como rodada.
+    saude = Healthcheck.from_env("HEALTHCHECK_PUBLISH_URL")
+    if not args.dry_run:
+        saude.start()
+    resumo_texto: list[str] = []
+    codigo = _executar(args, resumo_texto)
+    if not args.dry_run:
+        saude.finish(codigo, "\n".join(resumo_texto))
+    return codigo
+
+
+def _executar(args, resumo_texto: list[str]) -> int:
+
     try:
         bronze_bucket, publico_bucket = os.environ["GCS_BUCKET"], os.environ["PUBLIC_BUCKET"]
         ident = Pseudonymizer(os.environ["PSEUDONYM_SECRET"])
     except KeyError as exc:
         log.error("variável de ambiente ausente: %s", exc.args[0])
+        resumo_texto.append(f"variável de ambiente ausente: {exc.args[0]}")
         return 2
     except ValueError as exc:
         log.error("%s", exc)
+        resumo_texto.append(str(exc))
         return 2
 
     repo = None
@@ -332,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         resumo = publicar(GcsStore(bronze_bucket), GcsStore(publico_bucket), tags, ident, args.dry_run, desde_minimo, frescores)
     except Exception as exc:
         log.exception("falha fatal")
+        resumo_texto.append(f"falha fatal: {type(exc).__name__}: {exc}")
         if repo and not args.dry_run:
             repo.finish_publish(run_id, "fatal", 0, 0, 0, 0, f"{type(exc).__name__}: {exc}")
         return 2
@@ -342,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
     jsons = sum(j.json_gravou for j in resumo.jogadores)
     log.info("jogadores %d, gravados %d, jsons %d, linhas novas %d, bytes %d, falhas %d",
              len(resumo.jogadores), gravados, jsons, novas, resumo.bytes_total, len(resumo.falhas))
+    resumo_texto.append(f"jogadores={len(resumo.jogadores)} gravados={gravados} jsons={jsons} novas={novas} falhas={len(resumo.falhas)}")
+    resumo_texto += [f"{t}: {m}" for t, m in list(resumo.falhas.items())[:5]]
     if repo and not args.dry_run:
         mensagem = "; ".join(f"{t}: {m}" for t, m in list(resumo.falhas.items())[:5]) or None
         repo.finish_publish(run_id, status, len(resumo.jogadores), len(resumo.falhas), novas, resumo.bytes_total, mensagem, metadata_files=jsons)
