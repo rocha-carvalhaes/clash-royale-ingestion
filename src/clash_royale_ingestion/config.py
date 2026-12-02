@@ -14,6 +14,10 @@ class Config:
     max_retries: int = 4
     timeout_s: float = 20.0
     healthcheck_ping_url: str | None = None
+    # Coleta adaptativa (issue #42): off = como antes; shadow = calcula e grava o agendamento, mas coleta todos;
+    # on = coleta só quem venceu (cron a cada 15 min). Arquivo com o próximo vencimento: o cron sai sem acordar o Neon.
+    adaptive_mode: str = "off"
+    next_due_file: str = ".proximo_vencimento"
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -22,6 +26,10 @@ class Config:
             if not v:
                 raise RuntimeError(f"variável de ambiente ausente: {name}")
             return v
+
+        modo = os.environ.get("ADAPTIVE_MODE", cls.adaptive_mode).strip().lower()
+        if modo not in ("off", "shadow", "on"):
+            raise RuntimeError(f"ADAPTIVE_MODE inválido: {modo!r} (use off, shadow ou on)")
 
         return cls(
             api_token=req("CLASH_ROYALE_API_TOKEN"),
@@ -32,4 +40,6 @@ class Config:
             max_retries=int(os.environ.get("CLASH_ROYALE_MAX_RETRIES", cls.max_retries)),
             timeout_s=float(os.environ.get("CLASH_ROYALE_TIMEOUT_S", cls.timeout_s)),
             healthcheck_ping_url=os.environ.get("HEALTHCHECK_PING_URL") or None,
+            adaptive_mode=modo,
+            next_due_file=os.environ.get("NEXT_DUE_FILE", cls.next_due_file),
         )

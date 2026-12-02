@@ -5,14 +5,16 @@ import logging
 import socket
 import sys
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 from .api import ClashRoyaleClient
 from .config import Config
 from .healthcheck import Healthcheck
 from .paths import battlelog_object_name
-from .repo import Repo, battle_stats
+from .repo import Repo, battle_stats, battle_times
+from .schedule import Agenda, decidir
 from .storage import BronzeWriter
 
 log = logging.getLogger("clash_royale_ingestion")
@@ -33,6 +35,7 @@ class RunStats:
     bytes_total: int = 0
     battles_total: int = 0
     new_battles_total: int = 0
+    faixas: dict[str, int] = field(default_factory=dict)  # jogadores por faixa de agendamento (coleta adaptativa)
 
 
 def run_status(stats: RunStats, fatal: bool) -> tuple[str, int]:
@@ -44,15 +47,40 @@ def run_status(stats: RunStats, fatal: bool) -> tuple[str, int]:
     return "success", EXIT_SUCCESS
 
 
-def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats) -> str | None:
-    """Processa a watchlist. Retorna a mensagem de erro fatal, ou None."""
-    writer = BronzeWriter(cfg.gcs_bucket)
-    api = ClashRoyaleClient(cfg.api_token, cfg.api_base, cfg.request_interval_s,
-                            cfg.max_retries, cfg.timeout_s)
-    players = repo.active_players()
+def vencimento_chegou(arquivo: str, agora: datetime) -> bool:
+    """Lê o arquivo com o próximo vencimento. Sem arquivo, ou com conteúdo estranho, é hora de rodar."""
+    try:
+        return agora >= datetime.fromisoformat(Path(arquivo).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return True
+
+
+def gravar_vencimento(arquivo: str, quando: datetime | None) -> None:
+    """Guarda o horário do próximo vencimento; o cron seguinte sai sem acordar o banco antes dele."""
+    try:
+        if quando is None:
+            Path(arquivo).unlink(missing_ok=True)
+        else:
+            Path(arquivo).write_text(quando.isoformat(), encoding="utf-8")
+    except OSError as exc:  # sem o arquivo o cron só roda a cada 15 min e consulta o banco: nunca fatal
+        _log("next_due_file_failed", error=repr(exc))
+
+
+def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=None, api=None) -> str | None:
+    """Processa a watchlist. Retorna a mensagem de erro fatal, ou None.
+
+    Coleta adaptativa (`cfg.adaptive_mode`): `off` consulta todos, como sempre; `shadow` consulta todos e também
+    calcula e grava o agendamento; `on` consulta só quem venceu e grava o agendamento.
+    """
+    writer = writer or BronzeWriter(cfg.gcs_bucket)
+    api = api or ClashRoyaleClient(cfg.api_token, cfg.api_base, cfg.request_interval_s,
+                                   cfg.max_retries, cfg.timeout_s)
+    modo = cfg.adaptive_mode
+    players = repo.due_players(datetime.now(timezone.utc)) if modo == "on" else repo.active_players()
+    agendas = repo.schedule_states() if modo != "off" else {}
     stats.tags_total = len(players)
     repo.update_run_total(run_id, stats.tags_total)
-    _log("run_start", run_id=run_id, tags=stats.tags_total)
+    _log("run_start", run_id=run_id, tags=stats.tags_total, adaptive_mode=modo)
 
     for tag, previous_battle_at in players:
         fetch_id = uuid.uuid4()
@@ -66,13 +94,25 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats) -> str | None
                 error_class = "storage_error"
                 _log("storage_failed", tag=tag, error=repr(exc))
         battles = battle_stats(res.body, previous_battle_at) if res.body is not None else None
+        decisao = None
+        if modo != "off":
+            agenda = agendas.get(tag, Agenda())
+            tempos = battle_times(res.body) if res.body is not None else None
+            if error_class is None and tempos is not None and battles is not None:
+                decisao = decidir(agenda, tempos, requested_at, novas=battles.new_count,
+                                  primeira=previous_battle_at is None)
+            else:  # falha da API, do bronze ou corpo que não é uma lista de batalhas: tenta de novo mais cedo
+                decisao = decidir(agenda, [], requested_at, novas=0, primeira=False, falhou=True)
+            repo.set_schedule(tag, decisao)
+            stats.faixas[decisao.faixa] = stats.faixas.get(decisao.faixa, 0) + 1
         repo.log_fetch(fetch_id=fetch_id, endpoint="battlelog", subject_tag=tag,
                        run_id=run_id, requested_at=requested_at,
                        status_code=res.status_code, error_class=error_class,
                        latency_ms=res.latency_ms,
                        bytes_=len(res.body) if res.body else None, gcs_uri=gcs_uri,
                        battles_count=battles.count if battles else None,
-                       new_battles_count=battles.new_count if battles else None)
+                       new_battles_count=battles.new_count if battles else None,
+                       gap_suspected=decisao.lacuna if decisao else None)
         if error_class is None:
             repo.mark_fetched(tag, requested_at, battles.latest if battles else None)
             stats.tags_ok += 1
@@ -85,10 +125,14 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats) -> str | None
         _log("fetch_failed", tag=tag, status=res.status_code, error=error_class)
         if error_class == "forbidden":
             return "403: IP de saída não está cadastrado na chave da API"
+    if modo == "on":
+        gravar_vencimento(cfg.next_due_file, repo.earliest_due())
     return None
 
 
 def run(cfg: Config) -> int:
+    if cfg.adaptive_mode == "on" and not vencimento_chegou(cfg.next_due_file, datetime.now(timezone.utc)):
+        return EXIT_SUCCESS  # nada venceu: sai sem acordar o Neon nem avisar o Healthchecks
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     stats = RunStats()
     health = Healthcheck(cfg.healthcheck_ping_url)
@@ -115,7 +159,7 @@ def run(cfg: Config) -> int:
                    f"battles={stats.battles_total} new={stats.new_battles_total}"
                    + (f"\n{error_message}" if error_message else ""))
         _log("run_end", run_id=run_id, status=status, ok=stats.tags_ok,
-             failed=stats.tags_failed, error=error_message)
+             failed=stats.tags_failed, error=error_message, faixas=stats.faixas or None)
         health.finish(exit_code, summary)
     return exit_code
 

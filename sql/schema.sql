@@ -44,6 +44,15 @@ ALTER TABLE fetch_log ADD COLUMN IF NOT EXISTS new_battles_count INT;  -- mais r
 ALTER TABLE run_log   ADD COLUMN IF NOT EXISTS battles_total     INT;
 ALTER TABLE run_log   ADD COLUMN IF NOT EXISTS new_battles_total INT;
 
+-- Coleta adaptativa (issue #42, plano em data-royale#51). Aditivo e reexecutável; aplicar ANTES de ligar ADAPTIVE_MODE.
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS next_fetch_at    TIMESTAMPTZ;           -- quando consultar de novo (nulo = jogador novo: vence agora)
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS poll_interval_s  INT;                   -- último intervalo usado (base da dobra do dormente)
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS no_gap_streak    INT NOT NULL DEFAULT 2; -- consultas seguidas sem lacuna (< 2 = ainda em 15 min)
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS dormant_since    TIMESTAMPTZ;           -- desde quando está sem batalha há mais de 7 dias
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS poll_failures    INT NOT NULL DEFAULT 0; -- falhas seguidas da API
+ALTER TABLE fetch_log         ADD COLUMN IF NOT EXISTS gap_suspected    BOOLEAN;               -- log cheio e todas as batalhas novas
+CREATE INDEX IF NOT EXISTS players_watchlist_due_idx ON players_watchlist (next_fetch_at) WHERE is_active;
+
 -- Publicação dos CSV por jogador no bucket público (issue #29). Tabela própria: não mistura com a ingestão
 -- nas views de monitoramento. Uma linha por execução do job `publish`.
 CREATE TABLE IF NOT EXISTS publish_log (

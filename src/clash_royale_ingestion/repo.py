@@ -4,10 +4,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import psycopg
+
+from .schedule import Agenda, Decisao
 
 
 log = logging.getLogger("clash_royale_ingestion")
@@ -39,17 +41,65 @@ class Repo:
             "SELECT player_tag, last_battle_at FROM players_watchlist WHERE is_active ORDER BY player_tag"
         ).fetchall()
 
+    def due_players(self, now: datetime) -> list[tuple[str, datetime | None]]:
+        """(tag, last_battle_at) de quem venceu: sem agendamento ainda (jogador novo) ou com `next_fetch_at` passado."""
+        return self._conn.execute(
+            """SELECT player_tag, last_battle_at FROM players_watchlist
+               WHERE is_active AND (next_fetch_at IS NULL OR next_fetch_at <= %s)
+               ORDER BY next_fetch_at NULLS FIRST, player_tag""",
+            (now,),
+        ).fetchall()
+
+    def schedule_states(self) -> dict[str, Agenda]:
+        """O que a regra de agendamento lembra de cada jogador ativo."""
+        linhas = self._conn.execute(
+            """SELECT player_tag, poll_interval_s, no_gap_streak, dormant_since, poll_failures
+               FROM players_watchlist WHERE is_active"""
+        ).fetchall()
+        return {
+            tag: Agenda(
+                intervalo=timedelta(seconds=iv) if iv else None,
+                sem_lacuna=semlac if semlac is not None else Agenda().sem_lacuna,
+                dormente_desde=dormente,
+                falhas=falhas or 0,
+            )
+            for tag, iv, semlac, dormente, falhas in linhas
+        }
+
+    def set_schedule(self, tag: str, decisao: Decisao) -> None:
+        self._conn.execute(
+            """UPDATE players_watchlist
+               SET next_fetch_at = %s, poll_interval_s = %s, no_gap_streak = %s,
+                   dormant_since = %s, poll_failures = %s
+               WHERE player_tag = %s""",
+            (decisao.proximo, int(decisao.intervalo.total_seconds()), decisao.agenda.sem_lacuna,
+             decisao.agenda.dormente_desde, decisao.agenda.falhas, tag),
+        )
+
+    def earliest_due(self) -> datetime | None:
+        """Quando vence o primeiro jogador ativo; agora, se algum ainda não tem agendamento."""
+        linha = self._conn.execute(
+            """SELECT CASE WHEN count(*) FILTER (WHERE next_fetch_at IS NULL) > 0 THEN now()
+                           ELSE min(next_fetch_at) END
+               FROM players_watchlist WHERE is_active"""
+        ).fetchone()
+        return linha[0] if linha else None
+
     def log_fetch(self, *, fetch_id: UUID, endpoint: str, subject_tag: str | None, run_id: str,
                   requested_at: datetime, status_code: int | None, error_class: str | None,
                   latency_ms: int, bytes_: int | None, gcs_uri: str | None,
-                  battles_count: int | None = None, new_battles_count: int | None = None) -> None:
+                  battles_count: int | None = None, new_battles_count: int | None = None,
+                  gap_suspected: bool | None = None) -> None:
+        colunas = ["fetch_id", "endpoint", "subject_tag", "run_id", "requested_at", "status_code", "error_class",
+                   "latency_ms", "bytes", "gcs_uri", "battles_count", "new_battles_count"]
+        valores = [fetch_id, endpoint, subject_tag, run_id, requested_at, status_code, error_class,
+                   latency_ms, bytes_, gcs_uri, battles_count, new_battles_count]
+        if gap_suspected is not None:  # só com a coleta adaptativa ligada (coluna nova do schema)
+            colunas.append("gap_suspected")
+            valores.append(gap_suspected)
         self._conn.execute(
-            """INSERT INTO fetch_log (fetch_id, endpoint, subject_tag, run_id, requested_at,
-                   status_code, error_class, latency_ms, bytes, gcs_uri,
-                   battles_count, new_battles_count)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            (fetch_id, endpoint, subject_tag, run_id, requested_at, status_code,
-             error_class, latency_ms, bytes_, gcs_uri, battles_count, new_battles_count),
+            f"INSERT INTO fetch_log ({', '.join(colunas)}) VALUES ({', '.join(['%s'] * len(colunas))})",
+            valores,
         )
 
     def mark_fetched(self, tag: str, fetched_at: datetime, last_battle_at: datetime | None) -> None:
@@ -109,18 +159,30 @@ class BattleStats:
     latest: datetime | None
 
 
+def _battle_times(body: bytes) -> list[datetime] | None:
+    """Horário de cada batalha do corpo; None se o corpo não for uma lista de batalhas."""
+    try:
+        battles = json.loads(body)
+        if not isinstance(battles, list):
+            return None
+        return [datetime.strptime(b["battleTime"], "%Y%m%dT%H%M%S.%fZ").replace(tzinfo=timezone.utc)
+                for b in battles if isinstance(b, dict) and "battleTime" in b]
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def battle_times(body: bytes) -> list[datetime] | None:
+    """Horário das batalhas do corpo, para a regra de agendamento (`schedule.py`). Só leitura."""
+    return _battle_times(body)
+
+
 def battle_stats(body: bytes, since: datetime | None) -> BattleStats | None:
     """Conta batalhas do corpo (battleTime no formato 20240101T120000.000Z). Só leitura, não altera o bruto.
 
     None se o corpo não for uma lista de batalhas.
     """
-    try:
-        battles = json.loads(body)
-        if not isinstance(battles, list):
-            return None
-        times = [datetime.strptime(b["battleTime"], "%Y%m%dT%H%M%S.%fZ").replace(tzinfo=timezone.utc)
-                 for b in battles if isinstance(b, dict) and "battleTime" in b]
-    except (ValueError, TypeError, KeyError):
+    times = _battle_times(body)
+    if times is None:
         return None
     new = [t for t in times if since is None or t > since]
-    return BattleStats(len(battles), len(new), max(times) if times else None)
+    return BattleStats(len(json.loads(body)), len(new), max(times) if times else None)
