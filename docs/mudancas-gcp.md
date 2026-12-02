@@ -19,6 +19,7 @@ Para investigar comportamento inesperado: o que mudou, quando (UTC), como confer
 | depois de 18:17 | VM: apagados `.env.bak-20261201` e `crontab.bak-20261201`; antes, conferido que não tinham variável nem agendamento ausente na configuração atual | pedido do usuário |
 
 Os horários de IAM, APIs, bucket e segredo vêm do log de auditoria; os da VM, da sessão que fez as mudanças. A tabela cobre o que foi feito pelas sessões de trabalho, não é uma auditoria completa do projeto.
+| cerca de 23:58 | **Firewall:** criada `allow-ssh-iap` (tcp:22 só de `35.235.240.0/20`, faixa do túnel IAP); removidas `default-allow-ssh` e `default-allow-rdp` (abertas para `0.0.0.0/0`). Acesso testado pelo túnel antes e depois; sem túnel, a porta 22 expira | #40 |
 
 ### Agente de serviço do BigQuery Data Transfer
 - Conta: `service-693997234864@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com`, administrada pelo Google.
@@ -47,5 +48,13 @@ gcloud storage buckets get-iam-policy gs://data-royale-public
 gcloud projects add-iam-policy-binding clash-royale-ingestion \
   --member=serviceAccount:693997234864-compute@developer.gserviceaccount.com --role=roles/editor
 ```
+
+**Acesso à VM (desde #40):** só pelo túnel IAP: `gcloud compute ssh clash-royale-ingestion-vm --zone us-central1-a --tunnel-through-iap`. Se o túnel falhar, confira a regra `allow-ssh-iap`. Para desfazer o fechamento (reabrir SSH para a internet, só em emergência):
+
+```bash
+gcloud compute firewall-rules create default-allow-ssh --network default --allow tcp:22 --source-ranges 0.0.0.0/0 --project clash-royale-ingestion
+```
+
+A regra `default-allow-rdp` (tcp:3389) não foi recriada de propósito: a VM é Linux. O cron e o Healthchecks não dependem da porta 22.
 
 O log de auditoria de atividade administrativa é guardado pelo Google por prazo limitado (400 dias, pelo padrão documentado). Depois disso, este arquivo é o registro.
