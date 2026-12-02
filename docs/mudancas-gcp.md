@@ -19,7 +19,7 @@ Para investigar comportamento inesperado: o que mudou, quando (UTC), como confer
 | depois de 18:17 | VM: apagados `.env.bak-20261201` e `crontab.bak-20261201`; antes, conferido que não tinham variável nem agendamento ausente na configuração atual | pedido do usuário |
 
 Os horários de IAM, APIs, bucket e segredo vêm do log de auditoria; os da VM, da sessão que fez as mudanças. A tabela cobre o que foi feito pelas sessões de trabalho, não é uma auditoria completa do projeto.
-| 23:5x | **Firewall:** criada `allow-ssh-iap` (tcp:22 só de `35.235.240.0/20`, faixa do túnel IAP); removidas `default-allow-ssh` e `default-allow-rdp` (abertas para `0.0.0.0/0`). Acesso testado pelo túnel antes e depois; sem túnel, a porta 22 expira | #40 |
+| cerca de 23:58 | **Firewall:** criada `allow-ssh-iap` (tcp:22 só de `35.235.240.0/20`, faixa do túnel IAP); removidas `default-allow-ssh` e `default-allow-rdp` (abertas para `0.0.0.0/0`). Acesso testado pelo túnel antes e depois; sem túnel, a porta 22 expira | #40 |
 
 ### Agente de serviço do BigQuery Data Transfer
 - Conta: `service-693997234864@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com`, administrada pelo Google.
