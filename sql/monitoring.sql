@@ -10,7 +10,7 @@ DROP VIEW IF EXISTS public.vw_ingestion_status, public.vw_run_summary, public.vw
                     public.vw_fetch_daily, public.vw_battle_gaps;
 
 DROP VIEW IF EXISTS monitoring.ingestion_status, monitoring.run_summary, monitoring.player_health,
-                    monitoring.fetch_daily, monitoring.battle_gaps;
+                    monitoring.fetch_daily, monitoring.battle_gaps, monitoring.polling_daily, monitoring.schedule_lag;
 
 -- Rótulo de exibição do status de uma execução.
 CREATE OR REPLACE FUNCTION monitoring.run_status_label(status text) RETURNS text
@@ -126,6 +126,30 @@ FROM (
 WHERE fetch_number > 1
   AND battles_count > 0
   AND new_battles_count = battles_count;
+
+-- Coleta adaptativa (issue #42): consultas por dia, quantas trouxeram batalha nova e quantas suspeitaram de lacuna.
+CREATE VIEW monitoring.polling_daily AS
+SELECT
+    (requested_at AT TIME ZONE 'UTC')::date                          AS date,
+    count(*)                                                         AS polls,
+    count(DISTINCT subject_tag)                                      AS players,
+    count(*) FILTER (WHERE new_battles_count > 0)                    AS polls_with_new_battles,
+    count(*) FILTER (WHERE gap_suspected)                            AS gaps_suspected,
+    sum(new_battles_count)                                           AS new_battles
+FROM public.fetch_log
+WHERE endpoint = 'battlelog' AND error_class IS NULL
+GROUP BY 1;
+
+-- Uma linha: como está o agendamento agora. late_players > 0 por mais de 30 min indica a VM atrasada.
+CREATE VIEW monitoring.schedule_lag AS
+SELECT
+    count(*) FILTER (WHERE is_active)                                                    AS active_players,
+    count(*) FILTER (WHERE is_active AND next_fetch_at IS NULL)                          AS unscheduled_players,
+    count(*) FILTER (WHERE is_active AND next_fetch_at < now() - interval '30 minutes')  AS late_players,
+    round(extract(epoch FROM max(now() - next_fetch_at) FILTER (WHERE is_active AND next_fetch_at < now())) / 60) AS max_lateness_minutes,
+    count(*) FILTER (WHERE is_active AND dormant_since IS NOT NULL)                      AS dormant_players,
+    count(*) FILTER (WHERE is_active AND poll_interval_s <= 900)                         AS fast_players
+FROM public.players_watchlist;
 
 -- Leitura para o Data Studio: só o schema monitoring, nunca as tabelas.
 -- O papel looker_studio_reader é criado uma vez, fora deste script (a senha não fica no git):

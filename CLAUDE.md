@@ -25,6 +25,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - `repo.py`: acesso ao Postgres (`Repo`), reconexão com retry (`connect_with_retry`) e `battle_stats` (só leitura do corpo para contar batalhas).
 - `battles.py`: transforma o corpo bruto do `battlelog` em linhas de CSV por batalha (chave `battle_id`, junção idempotente); colunas em `docs/csv-batalhas.md`.
 - `pseudonym.py`, `stores.py` e `publish.py`: o job que publica o `jogador/<TAG>.csv` no **bucket público** (issue #29): lê o bronze, pseudonimiza (HMAC, sem nome de adversário), junta pelo `battle_id` e grava de forma incremental e idempotente (quem não tem batalhas guarda a marca em `estado/<TAG>`, sem CSV; o nome do jogador vai em `jogador/<TAG>.json`, fora do CSV); `python -m clash_royale_ingestion.publish [--tags A,B] [--dry-run]`; variáveis `PUBLIC_BUCKET` e `PSEUDONYM_SECRET`; log em `publish_log`. Bucket e primeira rodada: `infra/publicar_bucket.sh` e `deploy/primeira-rodada-cloudshell.md`.
+- `schedule.py`: a **regra de agendamento da coleta adaptativa** (issue #42), função pura sem rede nem banco: dado o estado do jogador e o horário das batalhas, devolve quando consultar de novo. Faixas: ativo 1 h, pesado (≥ 40 batalhas/dia) 15 min, lacuna 15 min, dormente (> 7 dias) dobrando até 24 h, falha recuando. Vencimentos de 1 h ou mais caem na hora cheia (um despertar do Neon por hora).
 - `tags.py`: normalização/codificação de tags (`#ABC` ↔ `%23ABC` na URL, sem `#` no caminho do GCS).
 - `healthcheck.py`: pings `/start` e `/<exit_code>` ao Healthchecks.io; falha de rede nunca derruba a ingestão.
 - `config.py`: `Config.from_env()`. Variáveis obrigatórias: `CLASH_ROYALE_API_TOKEN`, `NEON_DSN`, `GCS_BUCKET`.
@@ -33,6 +34,10 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - `sql/costs.bigquery.sql`: views de custo no BigQuery (`monitoring.cost_daily`, `monitoring.cost_summary`), aplicar com `bq query --use_legacy_sql=false`.
 - `infra/provision.sh`: IP estático, VM, bucket com lifecycle (Nearline em 30 dias, Coldline em 180) e permissões da conta da VM no bronze.
 - `deploy/crontab.example`: cron diário na VM: coleta às 06:00 UTC e publicação dos CSV às 06:10 UTC.
+
+## Coleta adaptativa (issue #42, plano em `data-royale#51`)
+
+Variável `ADAPTIVE_MODE`: **`off`** (padrão, coleta diária de todos, como sempre), **`shadow`** (coleta todos e também calcula e grava `next_fetch_at`, para comparar com a simulação) e **`on`** (coleta só quem venceu; cron `*/15 * * * *`). No `on`, o arquivo `NEXT_DUE_FILE` guarda o próximo vencimento e o cron sai **sem acordar o Neon** nem avisar o Healthchecks se nada venceu (o plano gratuito do Neon tem 100 CU-h por mês e cada despertar custa ~0,02). Apagar o arquivo força uma passada. Sequência de implantação: aplicar `sql/schema.sql` (colunas aditivas) → `shadow` por 3 dias (comparar `monitoring.polling_daily` e as faixas no log `run_end`) → `on` com o cron de 15 min, com o comando de volta em `docs/mudancas-gcp.md`. O período do check do Healthchecks precisa passar a ~1 h de tolerância. Views novas: `monitoring.polling_daily` e `monitoring.schedule_lag`.
 
 ## Convenções e decisões
 
