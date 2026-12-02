@@ -40,7 +40,7 @@ flowchart LR
 | File | Where | Content |
 |---|---|---|
 | `bronze/clash_royale/battlelog/dt=…/hr=…/tag=…/<id>.json.gz` | **private** bucket | The API body exactly as received. Never overwritten. |
-| `jogador/<TAG>.csv` | **public** bucket | One row per battle (35 columns, see [`docs/csv-batalhas.md`](docs/csv-batalhas.md), in Portuguese). |
+| `jogador/<TAG>.csv` | **public** bucket | One row per battle (34 columns, see [`docs/csv-batalhas.md`](docs/csv-batalhas.md) and the [contract](docs/contrato-csv.json)). |
 | `jogador/<TAG>.json` | **public** bucket | `{"name": "…"}`, the player's own name. |
 
 The public file is **incremental and idempotent**: merging uses `battle_id`, so running twice duplicates nothing, and published history is never lost.
@@ -153,7 +153,7 @@ flowchart LR
 | Arquivo | Onde | Conteúdo |
 |---|---|---|
 | `bronze/clash_royale/battlelog/dt=…/hr=…/tag=…/<id>.json.gz` | bucket **privado** | Corpo bruto da API, exatamente como veio. Nunca é sobrescrito. |
-| `jogador/<TAG>.csv` | bucket **público** | Uma linha por batalha (35 colunas, ver [`docs/csv-batalhas.md`](docs/csv-batalhas.md)). |
+| `jogador/<TAG>.csv` | bucket **público** | Uma linha por batalha (34 colunas, ver [`docs/csv-batalhas.md`](docs/csv-batalhas.md) e o [contrato](docs/contrato-csv.json)). |
 | `jogador/<TAG>.json` | bucket **público** | `{"name": "…"}`, o nome do próprio jogador. |
 
 O arquivo público é **incremental e idempotente**: a junção usa o `battle_id`, então rodar duas vezes não duplica nada, e o histórico já publicado nunca se perde.

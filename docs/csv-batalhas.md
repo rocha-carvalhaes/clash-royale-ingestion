@@ -11,6 +11,9 @@ Campo ausente na API vira célula vazia.
 ## Chave e deduplicação
 `battle_id` = 16 caracteres hexadecimais do HMAC-SHA256 (com o segredo) de `batalha|battleTime|<tags de todos os jogadores, ordenadas>`. É a mesma nos dois lados da batalha e em coletas diferentes. Ao juntar com o arquivo existente, a linha que já estava vence (idempotente) e o resultado sai ordenado por `battle_time`.
 
+## Contrato (issue #46)
+As **34 colunas**, a ordem, os tipos e o que a página precisa estão em [`contrato-csv.json`](contrato-csv.json), que é a **fonte única**: `tests/test_contrato.py` reprova se o produtor escrever outra coisa (nome, ordem ou tipo). Regra de mudança: coluna nova **no fim** não muda a versão; remover, renomear, reordenar ou mudar o tipo exige versão nova e aviso prévio ao `data-royale`, que trata coluna **obrigatória** ausente (`battle_time` e `result`) como "o formato dos dados mudou" e as **opcionais** ausentes como dado não informado. O consumidor mantém uma cópia do arquivo (`data-royale/src/dados/contrato-csv.json`); ao mudar o contrato aqui, copie para lá.
+
 ## Colunas
 | Coluna | Descrição |
 |---|---|

@@ -1,0 +1,225 @@
+{
+  "versao": 1,
+  "descricao": "Contrato do CSV público por jogador (jogador/<TAG>.csv): colunas, ordem, tipos e o que a página precisa. Testado no produtor (tests/test_contrato.py) e copiado para o consumidor (data-royale/src/dados/contrato-csv.json).",
+  "regra_de_mudanca": "Coluna nova **no fim** e descrição mudada não mudam a versão. Remover, renomear, reordenar ou mudar o tipo de uma coluna exige versão nova e aviso prévio ao data-royale (a página trata coluna obrigatória ausente como 'formato mudou'). Célula vazia significa 'a API não informou'.",
+  "tipos": {
+    "texto": "qualquer texto, vazio permitido",
+    "inteiro": "inteiro, vazio permitido",
+    "decimal": "número com ponto decimal, vazio permitido",
+    "booleano": "true ou false",
+    "instante": "YYYY-MM-DDTHH:MM:SSZ em UTC",
+    "lista_inteiros": "inteiros separados por ;, itens vazios permitidos",
+    "lista_textos": "textos separados por ;"
+  },
+  "colunas": [
+    {
+      "nome": "battle_id",
+      "tipo": "texto",
+      "pagina": "nao_usa",
+      "descricao": "chave única da batalha (HMAC de batalha, horário e jogadores; a mesma nos dois lados)"
+    },
+    {
+      "nome": "battle_time",
+      "tipo": "instante",
+      "pagina": "obrigatoria",
+      "descricao": "início da batalha, UTC, YYYY-MM-DDTHH:MM:SSZ"
+    },
+    {
+      "nome": "type",
+      "tipo": "texto",
+      "pagina": "opcional",
+      "descricao": "tipo da batalha na API (por exemplo, pathOfLegend, PvP, trail)"
+    },
+    {
+      "nome": "game_mode_id",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "identificador do modo de jogo"
+    },
+    {
+      "nome": "game_mode_name",
+      "tipo": "texto",
+      "pagina": "nao_usa",
+      "descricao": "nome do modo de jogo"
+    },
+    {
+      "nome": "arena_id",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "identificador da arena"
+    },
+    {
+      "nome": "arena_name",
+      "tipo": "texto",
+      "pagina": "nao_usa",
+      "descricao": "nome da arena"
+    },
+    {
+      "nome": "is_ladder_tournament",
+      "tipo": "booleano",
+      "pagina": "nao_usa",
+      "descricao": "true ou false"
+    },
+    {
+      "nome": "deck_selection",
+      "tipo": "texto",
+      "pagina": "nao_usa",
+      "descricao": "como o baralho foi escolhido (por exemplo, collection)"
+    },
+    {
+      "nome": "league_number",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "número da liga informado pela API"
+    },
+    {
+      "nome": "result",
+      "tipo": "texto",
+      "valores": [
+        "win",
+        "loss",
+        "draw"
+      ],
+      "pagina": "obrigatoria",
+      "descricao": "win, loss ou draw, pela comparação das coroas; vazio se faltar o dado"
+    },
+    {
+      "nome": "crowns",
+      "tipo": "inteiro",
+      "pagina": "opcional",
+      "descricao": "coroas do jogador"
+    },
+    {
+      "nome": "opponent_crowns",
+      "tipo": "inteiro",
+      "pagina": "opcional",
+      "descricao": "coroas do adversário"
+    },
+    {
+      "nome": "starting_trophies",
+      "tipo": "inteiro",
+      "pagina": "opcional",
+      "descricao": "troféus do jogador no começo da batalha"
+    },
+    {
+      "nome": "trophy_change",
+      "tipo": "inteiro",
+      "pagina": "opcional",
+      "descricao": "variação de troféus da batalha"
+    },
+    {
+      "nome": "elixir_leaked",
+      "tipo": "decimal",
+      "pagina": "opcional",
+      "descricao": "elixir vazado pelo jogador, quando a API informa"
+    },
+    {
+      "nome": "king_tower_hp",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "vida da torre do rei do jogador no fim"
+    },
+    {
+      "nome": "princess_towers_hp",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "vida das torres princesas do jogador no fim, separadas por ;"
+    },
+    {
+      "nome": "teammate_id",
+      "tipo": "texto",
+      "pagina": "nao_usa",
+      "descricao": "parceiro em 2 contra 2 (identificador pseudonimizado); vazio em 1 contra 1"
+    },
+    {
+      "nome": "opponent_count",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "número de adversários"
+    },
+    {
+      "nome": "opponent_id",
+      "tipo": "texto",
+      "pagina": "nao_usa",
+      "descricao": "primeiro adversário (identificador pseudonimizado; não há nome)"
+    },
+    {
+      "nome": "opponent_starting_trophies",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "troféus do primeiro adversário no começo"
+    },
+    {
+      "nome": "opponent_trophy_change",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "variação de troféus do primeiro adversário"
+    },
+    {
+      "nome": "opponent_elixir_leaked",
+      "tipo": "decimal",
+      "pagina": "opcional",
+      "descricao": "elixir vazado pelo primeiro adversário"
+    },
+    {
+      "nome": "opponent_king_tower_hp",
+      "tipo": "inteiro",
+      "pagina": "nao_usa",
+      "descricao": "vida da torre do rei do adversário no fim"
+    },
+    {
+      "nome": "opponent_princess_towers_hp",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "vida das torres princesas do adversário no fim, separadas por ;"
+    },
+    {
+      "nome": "deck_ids",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "ids das cartas do jogador, ordenados, separados por ;"
+    },
+    {
+      "nome": "deck_names",
+      "tipo": "lista_textos",
+      "pagina": "opcional",
+      "descricao": "nomes das cartas do jogador, alinhados a deck_ids, separados por ;"
+    },
+    {
+      "nome": "deck_levels",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "níveis das cartas do jogador"
+    },
+    {
+      "nome": "deck_evolution_levels",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "nível de evolução (vazio nas cartas sem evolução)"
+    },
+    {
+      "nome": "opponent_deck_ids",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "ids das cartas do adversário"
+    },
+    {
+      "nome": "opponent_deck_names",
+      "tipo": "lista_textos",
+      "pagina": "opcional",
+      "descricao": "nomes das cartas do adversário"
+    },
+    {
+      "nome": "opponent_deck_levels",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "níveis das cartas do adversário"
+    },
+    {
+      "nome": "opponent_deck_evolution_levels",
+      "tipo": "lista_inteiros",
+      "pagina": "nao_usa",
+      "descricao": "nível de evolução das cartas do adversário"
+    }
+  ]
+}
