@@ -13,9 +13,12 @@ from .api import ClashRoyaleClient
 from .config import Config
 from .healthcheck import Healthcheck
 from .paths import battlelog_object_name
+from .publish import ColetaFeita, Frescor, publicar_coletados
+from .pseudonym import Pseudonymizer
 from .repo import BattleStats, Repo, battle_stats, battle_times
 from .schedule import Agenda, decidir
 from .storage import BronzeWriter
+from .stores import GcsStore
 
 log = logging.getLogger("clash_royale_ingestion")
 
@@ -36,6 +39,7 @@ class RunStats:
     battles_total: int = 0
     new_battles_total: int = 0
     faixas: dict[str, int] = field(default_factory=dict)  # jogadores por faixa de agendamento (coleta adaptativa)
+    coletas: dict[str, ColetaFeita] = field(default_factory=dict)  # quem foi consultado com sucesso: entrada da publicação encadeada
 
 
 def run_status(stats: RunStats, fatal: bool) -> tuple[str, int]:
@@ -128,6 +132,10 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
                        gap_suspected=decisao.lacuna if decisao else None)
         if error_class is None:
             repo.mark_fetched(tag, requested_at, battles.latest if battles else None)
+            ultima = max((t for t in (previous_battle_at, battles.latest if battles else None) if t), default=None)
+            stats.coletas[tag] = ColetaFeita(
+                Frescor(requested_at, ultima, bool(decisao and decisao.lacuna)), battles.new_count if battles else 0
+            )
             stats.tags_ok += 1
             stats.bytes_total += len(res.body)
             if battles:
@@ -141,6 +149,40 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
     if modo == "on":
         gravar_vencimento(cfg.next_due_file, repo.earliest_due())
     return None
+
+
+def _publicar_apos_coleta(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, bronze=None, publico=None) -> tuple[int, str | None]:
+    """Publicação encadeada (issue #44): publica só quem a coleta acabou de consultar. Devolve (falhas, mensagem).
+
+    Nunca levanta: uma falha aqui não apaga o resultado da coleta, mas vira status `partial` e alerta.
+    """
+    if not stats.coletas:
+        return 0, None
+    pub_id = f"{run_id}-pub"
+    try:
+        repo.start_publish(pub_id, len(stats.coletas), full_run=False)
+        resumo = publicar_coletados(
+            bronze or GcsStore(cfg.gcs_bucket), publico or GcsStore(cfg.public_bucket), stats.coletas,
+            Pseudonymizer(cfg.pseudonym_secret or ""),
+        )
+    except Exception as exc:
+        mensagem = f"{type(exc).__name__}: {exc}"
+        log.exception("publicação encadeada falhou")
+        try:
+            repo.finish_publish(pub_id, "fatal", 0, 0, 0, 0, mensagem)
+        except Exception:
+            log.exception("falha ao gravar publish_log")
+        return 1, mensagem
+    mensagem = "; ".join(f"{t}: {m}" for t, m in list(resumo.falhas.items())[:5]) or None
+    novas = sum(j.novas for j in resumo.jogadores)
+    jsons = sum(j.json_gravou for j in resumo.jogadores)
+    try:
+        repo.finish_publish(pub_id, "partial" if resumo.falhas else "success", len(resumo.jogadores), len(resumo.falhas),
+                            novas, resumo.bytes_total, mensagem, metadata_files=jsons)
+    except Exception:
+        log.exception("falha ao gravar publish_log")
+    _log("publish_chained", players=len(resumo.jogadores), json_files=jsons, new_battles=novas, failures=len(resumo.falhas))
+    return len(resumo.falhas), mensagem
 
 
 def run(cfg: Config) -> int:
@@ -157,6 +199,10 @@ def run(cfg: Config) -> int:
         repo.start_run(run_id, socket.gethostname())
         error_message = _ingest(cfg, repo, run_id, stats)
         status, exit_code = run_status(stats, fatal=error_message is not None)
+        if cfg.publish_after_collect and error_message is None:
+            falhas, msg = _publicar_apos_coleta(cfg, repo, run_id, stats)
+            if falhas:
+                status, exit_code, error_message = "partial", max(exit_code, EXIT_PARTIAL), f"publicação encadeada: {msg}"
     except Exception as exc:  # qualquer erro inesperado vira 'crashed' no run_log e alerta
         error_message = f"{type(exc).__name__}: {exc}"
         log.exception("run_crashed")

@@ -18,6 +18,11 @@ class Config:
     # on = coleta só quem venceu (cron a cada 15 min). Arquivo com o próximo vencimento: o cron sai sem acordar o Neon.
     adaptive_mode: str = "off"
     next_due_file: str = ".proximo_vencimento"
+    # Publicação encadeada (issue #44): logo depois da coleta, no mesmo processo (um único despertar do Neon),
+    # publica só os jogadores consultados. Exige o bucket público e o segredo da pseudonimização.
+    publish_after_collect: bool = False
+    public_bucket: str | None = None
+    pseudonym_secret: str | None = None
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -31,6 +36,12 @@ class Config:
         if modo not in ("off", "shadow", "on"):
             raise RuntimeError(f"ADAPTIVE_MODE inválido: {modo!r} (use off, shadow ou on)")
 
+        encadear = os.environ.get("PUBLISH_AFTER_COLLECT", "").strip().lower() in ("1", "true", "on", "yes")
+        bucket_publico = os.environ.get("PUBLIC_BUCKET") or None
+        segredo = os.environ.get("PSEUDONYM_SECRET") or None
+        if encadear and not (bucket_publico and segredo):
+            raise RuntimeError("PUBLISH_AFTER_COLLECT exige PUBLIC_BUCKET e PSEUDONYM_SECRET")
+
         return cls(
             api_token=req("CLASH_ROYALE_API_TOKEN"),
             neon_dsn=req("NEON_DSN"),
@@ -42,4 +53,7 @@ class Config:
             healthcheck_ping_url=os.environ.get("HEALTHCHECK_PING_URL") or None,
             adaptive_mode=modo,
             next_due_file=os.environ.get("NEXT_DUE_FILE", cls.next_due_file),
+            publish_after_collect=encadear,
+            public_bucket=bucket_publico,
+            pseudonym_secret=segredo,
         )

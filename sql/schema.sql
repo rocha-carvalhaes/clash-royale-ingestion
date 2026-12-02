@@ -70,3 +70,5 @@ CREATE TABLE IF NOT EXISTS publish_log (
 CREATE INDEX IF NOT EXISTS publish_log_started_idx ON publish_log (started_at DESC);
 -- Rodada que cobre todos os jogadores ativos (falso em `publish --tags`): só ela serve de piso da listagem do bronze (issue #43).
 ALTER TABLE publish_log ADD COLUMN IF NOT EXISTS full_run BOOLEAN;
+-- Quantos jogador/<TAG>.json (nome e de quando são os dados) a rodada gravou (issue #44).
+ALTER TABLE publish_log ADD COLUMN IF NOT EXISTS metadata_files INT;
