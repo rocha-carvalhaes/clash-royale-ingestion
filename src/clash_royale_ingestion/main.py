@@ -13,7 +13,7 @@ from .api import ClashRoyaleClient
 from .config import Config
 from .healthcheck import Healthcheck
 from .paths import battlelog_object_name
-from .repo import Repo, battle_stats, battle_times
+from .repo import BattleStats, Repo, battle_stats, battle_times
 from .schedule import Agenda, decidir
 from .storage import BronzeWriter
 
@@ -45,6 +45,19 @@ def run_status(stats: RunStats, fatal: bool) -> tuple[str, int]:
     if stats.tags_failed:
         return "partial", EXIT_PARTIAL
     return "success", EXIT_SUCCESS
+
+
+def deve_gravar_no_bronze(body: bytes | None, battles: BattleStats | None) -> bool:
+    """Só grava no bronze quando a consulta traz batalha nova (issue #43).
+
+    Com consultas de hora em hora, quase todas devolveriam uma cópia idêntica da anterior. O que não se grava não
+    se perde: o corpo igual não traz nada além do que já está no bronze. Toda consulta continua registrada no
+    `fetch_log` (com `gcs_uri` vazio quando não gravou). Corpo que não é uma lista de batalhas (`battles` nulo)
+    é gravado sempre, porque é o único rastro de uma resposta estranha da API.
+    """
+    if body is None:
+        return False
+    return battles is None or battles.new_count > 0
 
 
 def vencimento_chegou(arquivo: str, agora: datetime) -> bool:
@@ -87,13 +100,13 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
         requested_at = datetime.now(timezone.utc)
         res = api.battlelog(tag)
         error_class, gcs_uri = res.error_class, None
-        if res.body is not None:
+        battles = battle_stats(res.body, previous_battle_at) if res.body is not None else None
+        if deve_gravar_no_bronze(res.body, battles):
             try:
                 gcs_uri = writer.write(battlelog_object_name(tag, fetch_id, requested_at), res.body)
             except Exception as exc:  # falha no GCS não pode apagar o registro da chamada
                 error_class = "storage_error"
                 _log("storage_failed", tag=tag, error=repr(exc))
-        battles = battle_stats(res.body, previous_battle_at) if res.body is not None else None
         decisao = None
         if modo != "off":
             agenda = agendas.get(tag, Agenda())

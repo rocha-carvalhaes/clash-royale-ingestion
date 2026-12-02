@@ -1,6 +1,6 @@
 """Publica o histórico de cada jogador como CSV no bucket público (issue #29).
 
-Lê os objetos do bronze (um por coleta, com as últimas ~30 batalhas), transforma com `battles.py`
+Lê os objetos do bronze (um por coleta que trouxe batalha nova, com as últimas ~30 batalhas), transforma com `battles.py`
 (já pseudonimizado), junta pelo `battle_id` com o `jogador/<TAG>.csv` que já existe e grava de volta.
 É idempotente e incremental: o objeto publicado guarda no metadado `processed_until` a hora do último
 objeto do bronze processado, e a próxima rodada só relê o que veio dali em diante (com a mesma hora
@@ -36,6 +36,7 @@ from .tags import normalize_tag, tag_for_path
 log = logging.getLogger("clash_royale_ingestion")
 
 BASE_BRONZE = "bronze/clash_royale/battlelog/"
+FOLGA_DA_LISTAGEM = timedelta(days=1)  # margem sobre o início da última rodada completa, por segurança
 CACHE_CONTROL = "public, max-age=300"  # 5 minutos: dado novo aparece logo e o visitante não rebaixa a cada clique
 RE_OBJETO = re.compile(r"dt=(\d{4}-\d{2}-\d{2})/hr=(\d{2})/tag=([^/]+)/[^/]+\.json\.gz$")
 
@@ -185,11 +186,20 @@ def _publicar_nome(publico: Store, tag: str, nome: str, dry_run: bool) -> bool:
     return True
 
 
-def publicar(bronze: Store, publico: Store, tags: list[str], ident: Pseudonymizer, dry_run: bool = False) -> Resumo:
-    """Publica todas as tags. A falha de uma não impede as outras."""
+def publicar(bronze: Store, publico: Store, tags: list[str], ident: Pseudonymizer, dry_run: bool = False,
+             desde_minimo: datetime | None = None) -> Resumo:
+    """Publica todas as tags. A falha de uma não impede as outras.
+
+    `desde_minimo`: piso da listagem do bronze. Como o bronze só ganha um objeto quando há batalha nova (issue #43),
+    a marca de um jogador parado fica antiga e, sem o piso, arrastaria a listagem para dias e dias atrás. Quem
+    chama garante que tudo anterior ao piso já foi publicado para todos (início da última rodada completa com
+    sucesso, menos uma folga). Jogador sem marca (novo) continua listando o bronze inteiro.
+    """
     resumo = Resumo()
     marcas = [_ler_publicado(publico, tag)[1] for tag in tags]
     desde = None if any(m is None for m in marcas) else min(m for m in marcas if m is not None)
+    if desde is not None and desde_minimo is not None and desde_minimo > desde:
+        desde = desde_minimo
     por_tag = listar_bronze(bronze, desde)
     for tag in tags:
         try:
@@ -231,10 +241,12 @@ def main(argv: list[str] | None = None) -> int:
             from .repo import Repo
 
             repo = Repo(os.environ["NEON_DSN"])
+        ultima_completa = repo.last_full_publish_at() if repo else None  # antes de registrar esta rodada
+        desde_minimo = ultima_completa - FOLGA_DA_LISTAGEM if ultima_completa else None
         if repo and not args.dry_run:
-            repo.start_publish(run_id, len(tags))
+            repo.start_publish(run_id, len(tags), full_run=not args.tags)
         log.info("publicando %d jogador(es)%s", len(tags), " (simulação)" if args.dry_run else "")
-        resumo = publicar(GcsStore(bronze_bucket), GcsStore(publico_bucket), tags, ident, args.dry_run)
+        resumo = publicar(GcsStore(bronze_bucket), GcsStore(publico_bucket), tags, ident, args.dry_run, desde_minimo)
     except Exception as exc:
         log.exception("falha fatal")
         if repo and not args.dry_run:

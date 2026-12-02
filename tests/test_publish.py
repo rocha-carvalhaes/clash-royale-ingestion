@@ -245,3 +245,49 @@ def test_arquivo_de_nome_corrompido_e_regravado():
     publico.put("jogador/P0Y.json", b"nao e json")
     publicar(bronze, publico, ["#P0Y"], IDENT)
     assert _nome_publicado(publico)[0] == {"name": "Nome"}
+
+
+# ---- bronze só com batalha nova (issue #43): a listagem não pode voltar no tempo por causa de um jogador parado ----
+
+class LojaQueConta(MemoryStore):
+    """Registra os prefixos listados, para provar quantos dias do bronze o job olhou."""
+
+    def __init__(self):
+        super().__init__()
+        self.prefixos = []
+
+    def list(self, prefixo):
+        self.prefixos.append(prefixo)
+        return super().list(prefixo)
+
+
+def _publicado_com_marca(publico, tag, marca):
+    publico.put(objeto_publico(tag), b"battle_id,battle_time\n", {"processed_until": marca})
+
+
+def test_marca_antiga_de_jogador_parado_nao_arrasta_a_listagem_para_dias_atras():
+    bronze, publico = LojaQueConta(), MemoryStore()
+    _publicado_com_marca(publico, "#P0Y", "2026-10-01T06:00:00+00:00")        # parado há 2 meses: nenhum objeto novo
+    piso = datetime(2026, 11, 28, 6, tzinfo=timezone.utc)
+    publicar(bronze, publico, ["#P0Y"], IDENT, desde_minimo=piso)
+    dias = {p.split("dt=")[1].rstrip("/") for p in bronze.prefixos if "dt=" in p}
+    assert min(dias) == "2026-11-28", dias
+    bronze2 = LojaQueConta()
+    publicar(bronze2, publico, ["#P0Y"], IDENT)                               # sem piso: volta ao começo da marca
+    assert min(p.split("dt=")[1].rstrip("/") for p in bronze2.prefixos if "dt=" in p) == "2026-10-01"
+
+
+def test_objeto_novo_depois_do_piso_ainda_e_publicado_para_o_jogador_de_marca_antiga():
+    bronze, publico = MemoryStore(), MemoryStore()
+    _publicado_com_marca(publico, "#P0Y", "2026-10-01T06:00:00+00:00")
+    _coleta(bronze, "2026-12-02", "06", "P0Y", [_batalha("20261202T050000.000Z")])
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT, desde_minimo=datetime(2026, 11, 28, 6, tzinfo=timezone.utc))
+    assert resumo.jogadores[0].novas == 1 and resumo.jogadores[0].gravou
+    assert publico.objetos[objeto_publico("#P0Y")][1]["processed_until"].startswith("2026-12-02T06:00")
+
+
+def test_jogador_novo_sem_marca_continua_listando_tudo_mesmo_com_piso():
+    bronze, publico = LojaQueConta(), MemoryStore()
+    _coleta(bronze, "2026-11-20", "06", "P0Y", [_batalha("20261120T050000.000Z")])
+    resumo = publicar(bronze, publico, ["#P0Y"], IDENT, desde_minimo=datetime(2026, 11, 28, tzinfo=timezone.utc))
+    assert resumo.jogadores[0].linhas == 1, "o piso não pode esconder o histórico de quem ainda não tem arquivo"
