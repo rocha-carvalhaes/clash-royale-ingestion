@@ -146,14 +146,17 @@ def _ler_publicado(publico: Store, tag: str) -> tuple[tuple[bytes, dict[str, str
 
 def publicar_jogador(bronze: Store, publico: Store, tag: str, ident: Pseudonymizer,
                      por_tag: dict[str, list[tuple[datetime, str]]], dry_run: bool = False,
-                     frescor: Frescor | None = None) -> ResultadoJogador:
-    """Atualiza o CSV e o JSON de um jogador. `por_tag` vem de `listar_bronze` (pode estar incompleto: só o necessário)."""
+                     frescor: Frescor | None = None, desde_o_inicio: bool = False) -> ResultadoJogador:
+    """Atualiza o CSV e o JSON de um jogador. `por_tag` vem de `listar_bronze` (pode estar incompleto: só o necessário).
+
+    `desde_o_inicio`: ignora a marca e relê todos os objetos de `por_tag`; é o reparo da reconciliação (`verify.py`).
+    """
     nome_csv = objeto_publico(tag)
     resultado = ResultadoJogador(tag=normalize_tag(tag))
     existente, marca = _ler_publicado(publico, tag)
     linhas_existentes = from_csv(existente[0].decode("utf-8")) if existente else []
 
-    objetos = [(q, n) for q, n in por_tag.get(tag_for_path(tag), []) if marca is None or q >= marca]
+    objetos = [(q, n) for q, n in por_tag.get(tag_for_path(tag), []) if desde_o_inicio or marca is None or q >= marca]
     novas: list[dict] = []
     ultimo = marca
     nome_visto: tuple[str, str] | None = None

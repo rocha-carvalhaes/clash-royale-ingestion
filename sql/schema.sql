@@ -72,3 +72,18 @@ CREATE INDEX IF NOT EXISTS publish_log_started_idx ON publish_log (started_at DE
 ALTER TABLE publish_log ADD COLUMN IF NOT EXISTS full_run BOOLEAN;
 -- Quantos jogador/<TAG>.json (nome e de quando são os dados) a rodada gravou (issue #44).
 ALTER TABLE publish_log ADD COLUMN IF NOT EXISTS metadata_files INT;
+
+-- Reconciliação diária entre o bronze e o CSV publicado (issue #45): batalhas que o bronze tem e o CSV não (faltando)
+-- e o contrário (sobrando, aceito: o histórico publicado nunca se perde).
+CREATE TABLE IF NOT EXISTS verify_log (
+    run_id               TEXT PRIMARY KEY,
+    started_at           TIMESTAMPTZ NOT NULL,
+    finished_at          TIMESTAMPTZ,
+    status               TEXT NOT NULL,                -- 'running', 'success', 'partial', 'fatal'
+    players_total        INT,
+    players_with_missing INT,
+    battles_missing      INT,
+    battles_extra        INT,
+    error_message        TEXT
+);
+CREATE INDEX IF NOT EXISTS verify_log_started_idx ON verify_log (started_at DESC);
