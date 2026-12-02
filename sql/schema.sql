@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS fetch_log (
     error_class   TEXT,                         -- 'timeout', 'network_error', 'rate_limited', 'forbidden', 'not_found', 'server_error', 'storage_error'
     latency_ms    INT,
     bytes         INT,
-    gcs_uri       TEXT
+    gcs_uri       TEXT                          -- nulo se não gravou: erro, ou consulta sem batalha nova (issue #43)
 );
 
 CREATE INDEX IF NOT EXISTS fetch_log_run_idx ON fetch_log (run_id);
@@ -68,3 +68,5 @@ CREATE TABLE IF NOT EXISTS publish_log (
     error_message     TEXT
 );
 CREATE INDEX IF NOT EXISTS publish_log_started_idx ON publish_log (started_at DESC);
+-- Rodada que cobre todos os jogadores ativos (falso em `publish --tags`): só ela serve de piso da listagem do bronze (issue #43).
+ALTER TABLE publish_log ADD COLUMN IF NOT EXISTS full_run BOOLEAN;

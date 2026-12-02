@@ -132,10 +132,12 @@ class Repo:
              stats.battles_total, stats.new_battles_total, error_message, run_id),
         )
 
-    def start_publish(self, run_id: str, players_total: int) -> None:
+    def start_publish(self, run_id: str, players_total: int, full_run: bool = True) -> None:
+        """`full_run`: a rodada cobre todos os jogadores ativos (falso em `publish --tags`, que cobre só alguns)."""
         self._conn.execute(
-            "INSERT INTO publish_log (run_id, started_at, status, players_total) VALUES (%s, now(), 'running', %s)",
-            (run_id, players_total),
+            """INSERT INTO publish_log (run_id, started_at, status, players_total, full_run)
+               VALUES (%s, now(), 'running', %s, %s)""",
+            (run_id, players_total, full_run),
         )
 
     def finish_publish(self, run_id: str, status: str, players_ok: int, players_failed: int,
@@ -147,6 +149,14 @@ class Repo:
                WHERE run_id = %s""",
             (status, players_ok, players_failed, new_battles_total, bytes_total, error_message, run_id),
         )
+
+    def last_full_publish_at(self) -> datetime | None:
+        """Início da última rodada de publicação que cobriu todos os jogadores e terminou com sucesso.
+        Linhas antigas (sem `full_run`) eram todas rodadas completas."""
+        linha = self._conn.execute(
+            "SELECT max(started_at) FROM publish_log WHERE status = 'success' AND coalesce(full_run, true)"
+        ).fetchone()
+        return linha[0] if linha else None
 
     def close(self) -> None:
         self._conn.close()

@@ -21,7 +21,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - `api.py`: `ClashRoyaleClient` com throttle, retentativas com backoff exponencial (só para erros retentáveis) e `FetchResult`.
 - `errors.py`: `classify_status` (HTTP → `error_class`) e `is_retryable`. Valores de `error_class`: `timeout`, `network_error`, `rate_limited`, `forbidden`, `not_found`, `server_error`, `storage_error`, `http_<código>`.
 - `storage.py`: `BronzeWriter` grava o corpo como veio (sem reserializar), comprimido, com `if_generation_match=0` (nunca sobrescreve).
-- `paths.py`: nome do objeto `bronze/clash_royale/battlelog/dt=YYYY-MM-DD/hr=HH/tag=<TAG>/<fetch_id>.json.gz` (sempre em UTC).
+- `paths.py`: nome do objeto `bronze/clash_royale/battlelog/dt=YYYY-MM-DD/hr=HH/tag=<TAG>/<fetch_id>.json.gz` (sempre em UTC); um por coleta **que trouxe batalha nova**.
 - `repo.py`: acesso ao Postgres (`Repo`), reconexão com retry (`connect_with_retry`) e `battle_stats` (só leitura do corpo para contar batalhas).
 - `battles.py`: transforma o corpo bruto do `battlelog` em linhas de CSV por batalha (chave `battle_id`, junção idempotente); colunas em `docs/csv-batalhas.md`.
 - `pseudonym.py`, `stores.py` e `publish.py`: o job que publica o `jogador/<TAG>.csv` no **bucket público** (issue #29): lê o bronze, pseudonimiza (HMAC, sem nome de adversário), junta pelo `battle_id` e grava de forma incremental e idempotente (quem não tem batalhas guarda a marca em `estado/<TAG>`, sem CSV; o nome do jogador vai em `jogador/<TAG>.json`, fora do CSV); `python -m clash_royale_ingestion.publish [--tags A,B] [--dry-run]`; variáveis `PUBLIC_BUCKET` e `PSEUDONYM_SECRET`; log em `publish_log`. Bucket e primeira rodada: `infra/publicar_bucket.sh` e `deploy/primeira-rodada-cloudshell.md`.
@@ -41,7 +41,7 @@ Variável `ADAPTIVE_MODE`: **`off`** (padrão, coleta diária de todos, como sem
 
 ## Convenções e decisões
 
-- O dado bruto da API é preservado exatamente como veio. Qualquer contagem ou métrica é derivada por leitura, sem alterar o objeto gravado.
+- O dado bruto da API é preservado exatamente como veio **e só é gravado quando a consulta traz batalha nova** (issue #43): com consultas de hora em hora, o corpo igual ao anterior não vira objeto. Toda consulta fica no `fetch_log`, com `gcs_uri` nulo quando não gravou; resposta que não é uma lista de batalhas é sempre gravada. A publicação usa como piso da listagem o início da última rodada completa com sucesso (menos 1 dia), porque a marca de um jogador parado não avança mais. Qualquer contagem ou métrica é derivada por leitura, sem alterar o objeto gravado.
 - Falha no GCS não pode apagar o registro da chamada: vira `error_class = storage_error` em `fetch_log`.
 - Um 403 aborta a execução inteira (IP não autorizado); as demais falhas contam por tag e resultam em status `partial`.
 - `run_log.status`: `running`, `success`, `partial`, `fatal`, `crashed`. Uma linha `running` sem `finished_at` por muito tempo indica execução morta.
