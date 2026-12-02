@@ -10,7 +10,7 @@ DROP VIEW IF EXISTS public.vw_ingestion_status, public.vw_run_summary, public.vw
                     public.vw_fetch_daily, public.vw_battle_gaps;
 
 DROP VIEW IF EXISTS monitoring.ingestion_status, monitoring.run_summary, monitoring.player_health,
-                    monitoring.fetch_daily, monitoring.battle_gaps, monitoring.polling_daily, monitoring.schedule_lag;
+                    monitoring.fetch_daily, monitoring.battle_gaps, monitoring.polling_daily, monitoring.schedule_lag, monitoring.verify_summary;
 
 -- Rótulo de exibição do status de uma execução.
 CREATE OR REPLACE FUNCTION monitoring.run_status_label(status text) RETURNS text
@@ -150,6 +150,18 @@ SELECT
     count(*) FILTER (WHERE is_active AND dormant_since IS NOT NULL)                      AS dormant_players,
     count(*) FILTER (WHERE is_active AND poll_interval_s <= 900)                         AS fast_players
 FROM public.players_watchlist;
+
+-- Reconciliação bronze → CSV (issue #45): uma linha por execução. battles_missing > 0 pede atenção; battles_extra é só informativo.
+CREATE VIEW monitoring.verify_summary AS
+SELECT
+    started_at                                                       AS started_at,
+    monitoring.run_status_label(status)                              AS status,
+    players_total                                                    AS players_checked,
+    players_with_missing                                             AS players_with_missing_battles,
+    battles_missing                                                  AS missing_battles,
+    battles_extra                                                    AS extra_battles,
+    error_message                                                    AS error
+FROM public.verify_log;
 
 -- Leitura para o Data Studio: só o schema monitoring, nunca as tabelas.
 -- O papel looker_studio_reader é criado uma vez, fora deste script (a senha não fica no git):

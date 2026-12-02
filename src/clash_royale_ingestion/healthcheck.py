@@ -6,6 +6,7 @@ Falhas de rede aqui nunca derrubam a ingestão.
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 
 import httpx
@@ -18,6 +19,11 @@ class Healthcheck:
         self._url = ping_url.rstrip("/") if ping_url else None
         self._http = client or httpx.Client(timeout=10)
         self._rid = str(uuid.uuid4())  # liga o ping de início ao de fim (mede a duração)
+
+    @classmethod
+    def from_env(cls, variavel: str, client: httpx.Client | None = None) -> "Healthcheck":
+        """Pings do check indicado pela variável de ambiente (por exemplo, HEALTHCHECK_PUBLISH_URL); sem ela, não faz nada."""
+        return cls(os.environ.get(variavel) or None, client)
 
     def start(self) -> None:
         self._ping("/start", None)

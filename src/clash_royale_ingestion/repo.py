@@ -141,13 +141,48 @@ class Repo:
         )
 
     def finish_publish(self, run_id: str, status: str, players_ok: int, players_failed: int,
-                       new_battles_total: int, bytes_total: int, error_message: str | None) -> None:
+                       new_battles_total: int, bytes_total: int, error_message: str | None,
+                       metadata_files: int = 0) -> None:
         self._conn.execute(
             """UPDATE publish_log
                SET finished_at = now(), status = %s, players_ok = %s, players_failed = %s,
-                   new_battles_total = %s, bytes_total = %s, error_message = %s
+                   new_battles_total = %s, bytes_total = %s, error_message = %s, metadata_files = %s
                WHERE run_id = %s""",
-            (status, players_ok, players_failed, new_battles_total, bytes_total, error_message, run_id),
+            (status, players_ok, players_failed, new_battles_total, bytes_total, error_message, metadata_files, run_id),
+        )
+
+    def player_freshness(self) -> dict:
+        """De quando são os dados de cada jogador ativo já consultado (para o JSON público): tag normalizada → Frescor."""
+        from .publish import Frescor
+
+        base = """SELECT w.player_tag, w.last_fetched_at, w.last_battle_at, {gap}
+                  FROM players_watchlist w {junta}
+                  WHERE w.is_active AND w.last_fetched_at IS NOT NULL"""
+        try:
+            linhas = self._conn.execute(base.format(
+                gap="coalesce(f.gap_suspected, false)",
+                junta="""LEFT JOIN LATERAL (
+                           SELECT gap_suspected FROM fetch_log f
+                           WHERE f.subject_tag = w.player_tag AND f.endpoint = 'battlelog' AND f.error_class IS NULL
+                           ORDER BY requested_at DESC LIMIT 1) f ON true""")).fetchall()
+        except psycopg.errors.UndefinedColumn:  # schema da coleta adaptativa ainda não aplicado: sem sinal de lacuna
+            linhas = self._conn.execute(base.format(gap="false", junta="")).fetchall()
+        return {tag: Frescor(coletado, ultima, bool(lacuna)) for tag, coletado, ultima, lacuna in linhas}
+
+    def start_verify(self, run_id: str, players_total: int) -> None:
+        self._conn.execute(
+            "INSERT INTO verify_log (run_id, started_at, status, players_total) VALUES (%s, now(), 'running', %s)",
+            (run_id, players_total),
+        )
+
+    def finish_verify(self, run_id: str, status: str, players_total: int, players_with_missing: int,
+                      battles_missing: int, battles_extra: int, error_message: str | None) -> None:
+        self._conn.execute(
+            """UPDATE verify_log
+               SET finished_at = now(), status = %s, players_total = %s, players_with_missing = %s,
+                   battles_missing = %s, battles_extra = %s, error_message = %s
+               WHERE run_id = %s""",
+            (status, players_total, players_with_missing, battles_missing, battles_extra, error_message, run_id),
         )
 
     def last_full_publish_at(self) -> datetime | None:

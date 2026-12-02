@@ -198,7 +198,7 @@ def test_publica_o_nome_do_jogador_em_arquivo_separado():
     bronze, publico = MemoryStore(), MemoryStore()
     _coleta(bronze, "2026-11-28", "06", "P0Y", [_com_nome("20261128T050000.000Z", "Zé Ðragão")])
     resumo = publicar(bronze, publico, ["#P0Y"], IDENT)
-    assert resumo.jogadores[0].nome_gravou
+    assert resumo.jogadores[0].json_gravou
     assert _nome_publicado(publico)[0] == {"name": "Zé Ðragão"}
     assert "Zé" in publico.objetos["jogador/P0Y.json"][0].decode("utf-8")      # UTF-8 legível, sem \u
     assert "Zé" not in publico.objetos["jogador/P0Y.csv"][0].decode("utf-8")   # o CSV continua sem nome
@@ -233,7 +233,7 @@ def test_sem_batalhas_nao_ha_arquivo_de_nome_e_dry_run_nao_grava():
     publicar(bronze, publico, ["#SEM"], IDENT)
     assert "jogador/SEM.json" not in publico.objetos
     resumo = publicar(bronze, MemoryStore(), ["#P0Y"], IDENT, dry_run=True)
-    assert resumo.jogadores[0].nome_gravou
+    assert resumo.jogadores[0].json_gravou
     vazio = MemoryStore()
     publicar(bronze, vazio, ["#P0Y"], IDENT, dry_run=True)
     assert vazio.objetos == {}

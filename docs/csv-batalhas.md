@@ -11,6 +11,9 @@ Campo ausente na API vira célula vazia.
 ## Chave e deduplicação
 `battle_id` = 16 caracteres hexadecimais do HMAC-SHA256 (com o segredo) de `batalha|battleTime|<tags de todos os jogadores, ordenadas>`. É a mesma nos dois lados da batalha e em coletas diferentes. Ao juntar com o arquivo existente, a linha que já estava vence (idempotente) e o resultado sai ordenado por `battle_time`.
 
+## Contrato (issue #46)
+As **34 colunas**, a ordem, os tipos e o que a página precisa estão em [`contrato-csv.json`](contrato-csv.json), que é a **fonte única**: `tests/test_contrato.py` reprova se o produtor escrever outra coisa (nome, ordem ou tipo). Regra de mudança: coluna nova **no fim** não muda a versão; remover, renomear, reordenar ou mudar o tipo exige versão nova e aviso prévio ao `data-royale`, que trata coluna **obrigatória** ausente (`battle_time` e `result`) como "o formato dos dados mudou" e as **opcionais** ausentes como dado não informado. O consumidor mantém uma cópia do arquivo (`data-royale/src/dados/contrato-csv.json`); ao mudar o contrato aqui, copie para lá.
+
 ## Colunas
 | Coluna | Descrição |
 |---|---|
@@ -36,7 +39,21 @@ Campo ausente na API vira célula vazia.
 | `opponent_deck_ids`, `opponent_deck_names`, `opponent_deck_levels`, `opponent_deck_evolution_levels` | o mesmo para o primeiro adversário |
 
 ## Como o arquivo é publicado
-`python -m clash_royale_ingestion.publish` (`publish.py`) lê os objetos do bronze de cada jogador, transforma, junta pelo `battle_id` com o `jogador/<TAG>.csv` que já existe e grava no bucket público com `Cache-Control: public, max-age=300`. É incremental: o objeto publicado guarda no metadado `processed_until` a hora do último objeto do bronze processado, e a rodada seguinte relê só do que veio dali em diante (a hora da marca entra de novo, por segurança). Quem ainda não tem batalhas não ganha CSV: a marca fica num objeto vazio `estado/<TAG>`, que a página não lê. O histórico já publicado nunca se perde, mesmo que o bronze mude. Além do CSV, publica `jogador/<TAG>.json` com o nome do próprio jogador (`{"name": "..."}`), tirado da batalha mais recente do bronze e regravado só quando muda; quem não tem batalhas não tem o arquivo. O nome fica fora do CSV, que não muda de formato. Roda na VM depois de cada coleta e deixa uma linha em `publish_log`. Primeira rodada e criação do bucket: `deploy/primeira-rodada-cloudshell.md`.
+`python -m clash_royale_ingestion.publish` (`publish.py`) lê os objetos do bronze de cada jogador, transforma, junta pelo `battle_id` com o `jogador/<TAG>.csv` que já existe e grava no bucket público com `Cache-Control: public, max-age=300`. É incremental: o objeto publicado guarda no metadado `processed_until` a hora do último objeto do bronze processado, e a rodada seguinte relê só do que veio dali em diante (a hora da marca entra de novo, por segurança). Quem ainda não tem batalhas não ganha CSV: a marca fica num objeto vazio `estado/<TAG>`, que a página não lê. O histórico já publicado nunca se perde, mesmo que o bronze mude. Além do CSV, publica `jogador/<TAG>.json` com o nome do próprio jogador e **de quando são os dados** (issue #44); quem não tem batalhas não tem o arquivo. O nome fica fora do CSV, que não muda de formato.
+
+```json
+{"name": "…", "collected_at": "2026-12-02T20:00:05Z", "last_battle_at": "2026-12-02T19:30:00Z", "battles": 71, "gap_suspected": false}
+```
+
+| Campo | Significado |
+|---|---|
+| `name` | nome do próprio jogador, da batalha mais recente do bronze |
+| `collected_at` | **última consulta bem-sucedida** à API (UTC, em segundos): a página mostra "atualizado em" com ele |
+| `last_battle_at` | batalha mais recente que já vimos (pode ser `null`) |
+| `battles` | quantas batalhas há no CSV publicado |
+| `gap_suspected` | a última consulta suspeitou de lacuna (log cheio e todas as batalhas novas): pode haver batalhas que a coleta não alcançou |
+
+O arquivo é regravado quando o conteúdo muda, ou seja, **a cada consulta** (cerca de 1 por hora por jogador ativo), com `Cache-Control: public, max-age=300`. **A página precisa tolerar os campos ausentes:** arquivos antigos só têm `name`, e os campos de atualidade passam a existir depois da primeira consulta com o código novo. A rodada diária completa (`publish`) lê os campos do Neon (`players_watchlist` e o último `fetch_log`); com `PUBLISH_AFTER_COLLECT` ligado, a própria coleta publica logo depois de consultar, só dos jogadores consultados: quem trouxe batalha nova passa pelo CSV e pelo JSON, e quem não trouxe só tem o JSON atualizado (sem ler o CSV nem o bronze). Roda na VM depois de cada coleta e deixa uma linha em `publish_log`. Primeira rodada e criação do bucket: `deploy/primeira-rodada-cloudshell.md`.
 
 ## Limites conhecidos
 - Em 2 contra 2, só o primeiro adversário e o parceiro (por tag) entram na linha; o baralho do parceiro e do segundo adversário não.

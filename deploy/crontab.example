@@ -3,5 +3,8 @@
 # programa sai sem acordar o banco quando nada venceu (arquivo NEXT_DUE_FILE). Antes: aplicar sql/schema.sql e passar por
 # ADAPTIVE_MODE=shadow por 3 dias (ver CLAUDE.md).
 0 6 * * * cd /opt/clash-royale-ingestion && set -a && . ./.env && set +a && .venv/bin/python -m clash_royale_ingestion.main >> /var/log/clash-royale-ingestion.log 2>&1
-# Publica os CSV por jogador no bucket público 10 minutos depois da coleta (issue #29).
+# Publica os CSV por jogador no bucket público 10 minutos depois da coleta (issue #29). Com PUBLISH_AFTER_COLLECT=on no .env
+# (issue #44) a coleta já publica quem consultou; esta linha diária continua como rede de segurança.
 10 6 * * * cd /opt/clash-royale-ingestion && set -a && . ./.env && set +a && .venv/bin/python -m clash_royale_ingestion.publish >> /var/log/clash-royale-publish.log 2>&1
+# Reconciliação bronze → CSV, 20 minutos depois da publicação (issue #45). Código 1 = há batalha faltando: avisa o Healthchecks.
+30 6 * * * cd /opt/clash-royale-ingestion && set -a && . ./.env && set +a && .venv/bin/python -m clash_royale_ingestion.verify >> /var/log/clash-royale-verify.log 2>&1
