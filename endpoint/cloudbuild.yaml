@@ -1,0 +1,8 @@
+# Constrói a imagem do endpoint de pedidos (o Dockerfile fica em endpoint/, o contexto é a raiz do repositório).
+# Roda com a conta de serviço data-royale-build (só lê o código, grava a imagem e escreve log).
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "endpoint/Dockerfile", "-t", "${_IMAGEM}", "."]
+images: ["${_IMAGEM}"]
+options:
+  logging: CLOUD_LOGGING_ONLY
