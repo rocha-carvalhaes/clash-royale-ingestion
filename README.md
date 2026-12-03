@@ -9,31 +9,39 @@
 
 ## English
 
+> **Live and working.** The pipeline runs unattended: active players are refreshed **within 1 hour**, every battle in the bronze is checked against the published file **every day**, and anyone can ask the page to **start keeping their tag**.
+
 ```mermaid
 flowchart LR
-  API[Game API] -->|each cycle| COL[Collect<br/>e2-micro VM]
-  COL -->|raw body, gzip| B[(bronze<br/>private GCS)]
+  API[Game API] -->|every hour| COL[Collect<br/>e2-micro VM]
+  COL -->|raw body, only new battles| B[(bronze<br/>private GCS)]
   COL -->|control and monitoring| N[(Neon<br/>Postgres)]
-  B --> PUB[Publish]
+  COL -->|chained| PUB[Publish]
+  B --> PUB
   PUB -->|CSV and JSON per player| P[(public bucket)]
   P --> W[data-royale page]
+  W -->|tag request + captcha| EP[Cloud Run endpoint]
+  EP -->|queue file| Q[(private requests bucket)]
+  Q -->|read hourly| COL
   N --> M[Monitoring dashboard]
 ```
 
 ### What it is
 - The API returns only each player's last **~30 battles**. Heavy players lose the rest.
 - This repository **collects, stores the raw data untouched** and **publishes** one file per player for the page to read.
-- It runs on a free-tier Google Cloud VM, with a net cost of **R$ 0**.
+- **Adaptive collection:** active players hourly, heavy players every 15 min, players who stopped spaced out up to 24 h. All hourly players are due at the same minute, so the database wakes once an hour.
+- **New players enter by themselves:** the page sends a tag request (captcha first); the VM checks it against the game API and starts collecting.
+- It runs on a free-tier Google Cloud VM, with a net cost of **R$ 0**. The request endpoint (Cloud Run, capped at 2 instances) is expected to stay inside the free tier; to be confirmed with the first bill.
 
 ### What runs and when
 
-| Job | Does | When today |
+| Job | Does | When |
 |---|---|---|
-| **Collect** (`main`) | Queries each watchlist player's `battlelog` and writes the raw body to bronze | Once a day, 06:00 UTC |
-| **Publish** (`publish`) | Turns bronze into CSV, pseudonymizes, merges with what exists and writes to the public bucket | Once a day, 06:10 UTC |
-| **Monitoring** | Neon views (`monitoring.*`) for the dashboard, plus Healthchecks.io for "did not run" | continuous |
-
-> **Changing:** collection is becoming **adaptive** (hourly for players, every 15 min for heavy players, and spaced out for the ones who stopped), so the page stays fresh. Plan in [`data-royale#51`](https://github.com/rocha-carvalhaes/data-royale/issues/51).
+| **Collect** (`main`) | Queries only the players that are due; saves the raw body to bronze **only when there is a new battle**; publishes the ones it queried, in the same run | cron every 15 min; active players at the top of each hour |
+| **Publish** (`publish`) | Full run: bronze into CSV, pseudonymizes, merges, writes to the public bucket | daily 06:10 UTC, as a safety net |
+| **Reconcile** (`verify`) | Checks that every battle in bronze is in the published CSV (`--corrigir` republishes) | daily 06:30 UTC |
+| **Requests** (`pedidos`) | Reads the tag request queue, validates against the API, activates the player, writes the status | hourly at :55 |
+| **Monitoring** | Neon views (`monitoring.*`), Healthchecks.io for "did not run" (collect, publish and reconcile) and a synthetic monitor in `data-royale` | continuous |
 
 ### What comes out
 
@@ -41,7 +49,9 @@ flowchart LR
 |---|---|---|
 | `bronze/clash_royale/battlelog/dt=…/hr=…/tag=…/<id>.json.gz` | **private** bucket | The API body exactly as received. Never overwritten. |
 | `jogador/<TAG>.csv` | **public** bucket | One row per battle (34 columns, see [`docs/csv-batalhas.md`](docs/csv-batalhas.md) and the [contract](docs/contrato-csv.json)). |
-| `jogador/<TAG>.json` | **public** bucket | `{"name": "…"}`, the player's own name. |
+| `jogador/<TAG>.json` | **public** bucket | `{"name", "collected_at", "last_battle_at", "battles", "gap_suspected"}`: the player's name and when the data is from. |
+| `status/<TAG>.json` | **public** bucket | `{"status", "updated_at"}` of a tag request: `ativo`, `nao_encontrado`, `invalida` or `indisponivel`. |
+| `pedidos/<TAG>.json` | **private** bucket `data-royale-requests` | The queued request (tag and time; no IP). Written by the Cloud Run endpoint, deleted once served. |
 
 The public file is **incremental and idempotent**: merging uses `battle_id`, so running twice duplicates nothing, and published history is never lost.
 
@@ -57,8 +67,11 @@ The public file is **incremental and idempotent**: merging uses `battle_id`, so 
 |---|---|
 | Collection health | `monitoring.ingestion_status` (Healthy, Degraded, Failing, Overdue) |
 | Run history | `monitoring.run_summary`, `fetch_daily`, `player_health` |
-| Possibly lost battles | `monitoring.battle_gaps` |
-| "Did not run" alert | Healthchecks.io |
+| Possibly lost battles | `monitoring.battle_gaps`, `fetch_log.gap_suspected` |
+| Bronze → CSV integrity | `verify` daily; `monitoring.verify_summary` |
+| Polling and delay | `monitoring.polling_daily`, `monitoring.schedule_lag` |
+| "Did not run" alert | Healthchecks.io (collect, publish and reconcile) |
+| Page end to end | synthetic monitor in `data-royale` (every 6 h) |
 | Cost | BigQuery views (`sql/costs.bigquery.sql`); budget alert of R$ 5 per month |
 
 Net cost measured over the last 30 days: **R$ 0** (the `e2-micro` VM fits the free tier). The VM is reached **only through the IAP tunnel**; SSH open to the internet was closed.
@@ -89,23 +102,29 @@ src/clash_royale_ingestion/
   api.py         API client (rate limit, retries)
   storage.py     writes raw data to bronze, never overwriting
   battles.py     raw → CSV rows
-  publish.py     CSV and JSON into the public bucket (incremental)
+  schedule.py    when to query each player (adaptive rule, pure function)
+  publish.py     CSV and JSON into the public bucket (incremental, chained)
+  verify.py      daily bronze → CSV reconciliation
+  pedidos.py     tag request queue (VM side of the signup)
+  endpoint.py    Cloud Run endpoint that receives the requests
   pseudonym.py   HMAC of opponents
   repo.py        Postgres (watchlist, fetch_log, run_log, publish_log)
 sql/             schema, monitoring and cost views
 infra/ deploy/   provisioning and cron
-docs/            CSV format, GCP changes, handover
+endpoint/        Dockerfile and build of the Cloud Run endpoint
+docs/            CSV format and contract, endpoint, GCP changes, handover
 tests/           pytest
 ```
 
 ### Where we are
 
-- [x] Daily collection, bronze, control and monitoring
-- [x] CSV and JSON publishing per player, opponents pseudonymized
-- [x] ~57 players on the watchlist, the VM with no project role and no open SSH
-- [ ] **Adaptive collection** and chained publishing ([#42](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/42), [#44](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/44))
-- [ ] **Reconciliation** bronze → CSV, CSV contract and alerts ([#45](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/45), [#46](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/46), [#47](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/47))
-- [ ] **New-tag request** from the page, with immediate collection ([#18](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/18))
+- [x] Adaptive collection, bronze only with new battles, chained publishing (running since 2026-12-03)
+- [x] CSV and JSON per player, opponents pseudonymized, CSV contract
+- [x] Daily reconciliation bronze → CSV, Healthchecks on collect, publish and reconcile
+- [x] New-tag request: Cloud Run endpoint, Turnstile, private queue, VM job and status (live)
+- [x] ~57 players on the watchlist, the VM with no open SSH and reached only through IAP
+- [ ] **Removal on request** is still manual (a command is planned)
+- [ ] **Analysis of refused requests** ([#60](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/60))
 - [ ] dbt warehouse (`data-royale-warehouse` repository, not created yet)
 
 Conventions, decisions and the work log are in [`CLAUDE.md`](CLAUDE.md) and [`docs/retomada.md`](docs/retomada.md) (Portuguese). Code, comments and commits are in Portuguese; identifiers in English.
@@ -114,7 +133,7 @@ Conventions, decisions and the work log are in [`CLAUDE.md`](CLAUDE.md) and [`do
 
 | Repository | Role |
 |---|---|
-| **`clash-royale-ingestion`** (this one) | Collection, publishing, costs and monitoring |
+| **`clash-royale-ingestion`** (this one) | Collection, publishing, reconciliation, the request queue and endpoint, costs and monitoring |
 | [`data-royale`](https://github.com/rocha-carvalhaes/data-royale) | The page |
 | `data-royale-warehouse` | dbt warehouse (not created yet) |
 
@@ -122,31 +141,39 @@ Conventions, decisions and the work log are in [`CLAUDE.md`](CLAUDE.md) and [`do
 
 ## Português
 
+> **No ar e funcionando.** O pipeline roda sozinho: quem joga é atualizado **em até 1 hora**, toda batalha do bronze é conferida contra o arquivo publicado **todo dia**, e qualquer pessoa pode pedir pela página para **começarmos a guardar a sua tag**.
+
 ```mermaid
 flowchart LR
-  API[API do jogo] -->|a cada ciclo| COL[Coleta<br/>VM e2-micro]
-  COL -->|corpo bruto, gzip| B[(bronze<br/>GCS privado)]
+  API[API do jogo] -->|a cada hora| COL[Coleta<br/>VM e2-micro]
+  COL -->|corpo bruto, só batalha nova| B[(bronze<br/>GCS privado)]
   COL -->|controle e monitoramento| N[(Neon<br/>Postgres)]
-  B --> PUB[Publicação]
+  COL -->|encadeada| PUB[Publicação]
+  B --> PUB
   PUB -->|CSV e JSON por jogador| P[(bucket público)]
   P --> W[Página data-royale]
+  W -->|pedido de tag + captcha| EP[Endpoint no Cloud Run]
+  EP -->|arquivo na fila| Q[(bucket privado de pedidos)]
+  Q -->|lido a cada hora| COL
   N --> M[Painel de monitoramento]
 ```
 
 ### O que é
 - A API só devolve as últimas **~30 batalhas** de cada jogador. Quem joga bastante perde o resto.
 - Este repositório **coleta, guarda o dado bruto sem alterar** e **publica** um arquivo por jogador que a página lê.
-- Roda numa VM gratuita do Google Cloud, com custo líquido de **R$ 0**.
+- **Coleta adaptativa:** quem joga é consultado de hora em hora, quem joga muito a cada 15 min e quem parou de forma cada vez mais espaçada, até 24 h. Todos os de hora em hora vencem no mesmo minuto, então o banco acorda uma vez por hora.
+- **Jogador novo entra sozinho:** a página manda o pedido da tag (com captcha); a VM confere na API do jogo e começa a coletar.
+- Roda numa VM gratuita do Google Cloud, com custo líquido de **R$ 0**. O endpoint dos pedidos (Cloud Run, no máximo 2 instâncias) deve ficar no nível gratuito; a confirmar com a primeira fatura.
 
 ### O que roda e quando
 
-| Job | Faz | Quando hoje |
+| Job | Faz | Quando |
 |---|---|---|
-| **Coleta** (`main`) | Consulta o `battlelog` de cada jogador da watchlist e grava o corpo bruto no bronze | 1× por dia, 06:00 UTC |
-| **Publicação** (`publish`) | Transforma o bronze em CSV, pseudonimiza, junta com o que já existe e grava no bucket público | 1× por dia, 06:10 UTC |
-| **Monitoramento** | Views no Neon (`monitoring.*`) para o painel, mais Healthchecks.io para "não rodou" | contínuo |
-
-> **Em mudança:** a coleta passa a ser **adaptativa** (de hora em hora para quem joga, a cada 15 min para quem joga muito, e cada vez mais espaçada para quem parou), para a página ficar sempre atual. Plano em [`data-royale#51`](https://github.com/rocha-carvalhaes/data-royale/issues/51).
+| **Coleta** (`main`) | Consulta só quem venceu; grava o corpo bruto no bronze **só quando há batalha nova**; publica quem consultou, na mesma execução | cron a cada 15 min; quem joga, na hora cheia |
+| **Publicação** (`publish`) | Rodada completa: bronze em CSV, pseudonimiza, junta e grava no bucket público | 1× por dia, 06:10 UTC, como rede de segurança |
+| **Reconciliação** (`verify`) | Confere se toda batalha do bronze está no CSV publicado (`--corrigir` republica) | 1× por dia, 06:30 UTC |
+| **Pedidos** (`pedidos`) | Lê a fila de pedidos de tag, valida na API, ativa o jogador e grava o status | de hora em hora, às :55 |
+| **Monitoramento** | Views no Neon (`monitoring.*`), Healthchecks.io para "não rodou" (coleta, publicação e reconciliação) e um monitor sintético no `data-royale` | contínuo |
 
 ### O que sai daqui
 
@@ -154,7 +181,9 @@ flowchart LR
 |---|---|---|
 | `bronze/clash_royale/battlelog/dt=…/hr=…/tag=…/<id>.json.gz` | bucket **privado** | Corpo bruto da API, exatamente como veio. Nunca é sobrescrito. |
 | `jogador/<TAG>.csv` | bucket **público** | Uma linha por batalha (34 colunas, ver [`docs/csv-batalhas.md`](docs/csv-batalhas.md) e o [contrato](docs/contrato-csv.json)). |
-| `jogador/<TAG>.json` | bucket **público** | `{"name": "…"}`, o nome do próprio jogador. |
+| `jogador/<TAG>.json` | bucket **público** | `{"name", "collected_at", "last_battle_at", "battles", "gap_suspected"}`: o nome do jogador e de quando são os dados. |
+| `status/<TAG>.json` | bucket **público** | `{"status", "updated_at"}` de um pedido de tag: `ativo`, `nao_encontrado`, `invalida` ou `indisponivel`. |
+| `pedidos/<TAG>.json` | bucket **privado** `data-royale-requests` | O pedido na fila (tag e hora; sem IP). Gravado pelo endpoint no Cloud Run e apagado depois de atendido. |
 
 O arquivo público é **incremental e idempotente**: a junção usa o `battle_id`, então rodar duas vezes não duplica nada, e o histórico já publicado nunca se perde.
 
@@ -170,8 +199,11 @@ O arquivo público é **incremental e idempotente**: a junção usa o `battle_id
 |---|---|
 | Saúde da coleta | `monitoring.ingestion_status` (Healthy, Degraded, Failing, Overdue) |
 | Histórico de execuções | `monitoring.run_summary`, `fetch_daily`, `player_health` |
-| Batalhas possivelmente perdidas | `monitoring.battle_gaps` |
-| Alerta de "não rodou" | Healthchecks.io |
+| Batalhas possivelmente perdidas | `monitoring.battle_gaps`, `fetch_log.gap_suspected` |
+| Integridade bronze → CSV | `verify` diário; `monitoring.verify_summary` |
+| Ritmo e atraso | `monitoring.polling_daily`, `monitoring.schedule_lag` |
+| Alerta de "não rodou" | Healthchecks.io (coleta, publicação e reconciliação) |
+| Página de ponta a ponta | monitor sintético no `data-royale` (a cada 6 h) |
 | Custo | views no BigQuery (`sql/costs.bigquery.sql`); alerta de orçamento de R$ 5 por mês |
 
 Custo líquido medido nos últimos 30 dias: **R$ 0** (a VM `e2-micro` cabe no nível gratuito). A VM é acessada **só pelo túnel IAP**; o SSH aberto para a internet foi fechado.
@@ -202,23 +234,29 @@ src/clash_royale_ingestion/
   api.py         cliente da API (limite de ritmo, retentativas)
   storage.py     grava o bruto no bronze, sem sobrescrever
   battles.py     bruto → linhas de CSV
-  publish.py     CSV e JSON no bucket público (incremental)
+  schedule.py    quando consultar cada jogador (regra adaptativa, função pura)
+  publish.py     CSV e JSON no bucket público (incremental, encadeada)
+  verify.py      reconciliação diária bronze → CSV
+  pedidos.py     fila de pedidos de tag (lado da VM do cadastro)
+  endpoint.py    endpoint do Cloud Run que recebe os pedidos
   pseudonym.py   HMAC dos adversários
   repo.py        Postgres (watchlist, fetch_log, run_log, publish_log)
 sql/             schema, views de monitoramento e de custo
 infra/ deploy/   provisionamento e cron
-docs/            formato do CSV, mudanças no GCP, retomada
+endpoint/        Dockerfile e build do endpoint do Cloud Run
+docs/            formato e contrato do CSV, endpoint, mudanças no GCP, retomada
 tests/           pytest
 ```
 
 ### Onde estamos
 
-- [x] Coleta diária, bronze, controle e monitoramento
-- [x] Publicação de CSV e JSON por jogador, com adversários pseudonimizados
-- [x] ~57 jogadores na watchlist, a VM sem papel no projeto e sem SSH aberto
-- [ ] **Coleta adaptativa** e publicação encadeada ([#42](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/42), [#44](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/44))
-- [ ] **Reconciliação** bronze → CSV, contrato do CSV e alertas ([#45](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/45), [#46](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/46), [#47](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/47))
-- [ ] **Pedido de tag nova** pela página, com coleta na hora ([#18](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/18))
+- [x] Coleta adaptativa, bronze só com batalha nova, publicação encadeada (rodando desde 2026-12-03)
+- [x] CSV e JSON por jogador, adversários pseudonimizados, contrato do CSV
+- [x] Reconciliação diária bronze → CSV, Healthchecks na coleta, na publicação e na reconciliação
+- [x] Pedido de tag nova: endpoint no Cloud Run, Turnstile, fila privada, job na VM e status (no ar)
+- [x] ~57 jogadores na watchlist, a VM sem SSH aberto e acessada só pelo túnel IAP
+- [ ] **Remoção sob pedido** ainda é manual (um comando está planejado)
+- [ ] **Análise dos pedidos recusados** ([#60](https://github.com/rocha-carvalhaes/clash-royale-ingestion/issues/60))
 - [ ] Warehouse com dbt (repositório `data-royale-warehouse`, ainda não criado)
 
 Convenções, decisões e o registro de trabalho estão no [`CLAUDE.md`](CLAUDE.md) e em [`docs/retomada.md`](docs/retomada.md). Código, comentários e commits em português; identificadores em inglês.
@@ -227,7 +265,7 @@ Convenções, decisões e o registro de trabalho estão no [`CLAUDE.md`](CLAUDE.
 
 | Repositório | Papel |
 |---|---|
-| **`clash-royale-ingestion`** (este) | Coleta, publicação, custos e monitoramento |
+| **`clash-royale-ingestion`** (este) | Coleta, publicação, reconciliação, fila e endpoint de pedidos, custos e monitoramento |
 | [`data-royale`](https://github.com/rocha-carvalhaes/data-royale) | A página |
 | `data-royale-warehouse` | Warehouse com dbt (ainda não criado) |
 

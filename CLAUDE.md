@@ -4,6 +4,10 @@ Ingestão da camada bronze do `battlelog` da API do Clash Royale.
 Fluxo: cron (VM e2-micro no GCP) → Python → GCS (corpo bruto, gzip) + Neon/Postgres (controle e monitoramento). Depois da coleta, o job `publish` gera um CSV por jogador no bucket público `data-royale-public`, lido pela página (`data-royale`). O bronze (`clash-royale-raw-battlelog`) é privado; os dois buckets ficam em `us-central1`.
 Painel de monitoramento no Looker/Data Studio, alimentado por views SQL.
 
+## Estado (2026-12-03): funcional
+
+O fluxo roda sozinho: coleta adaptativa (ativo 1 h, pesado 15 min, dormente até 24 h), bronze só com batalha nova, publicação encadeada (dado de até 1 h na página), reconciliação diária, Healthchecks (coleta, publicação e reconciliação) e cadastro de tag (endpoint no Cloud Run `data-royale-pedidos` → fila no bucket privado `data-royale-requests` → job `pedidos` na VM). Falta: procedimento de remoção (manual), análise dos pedidos recusados (#60) e o warehouse. Receita e recursos do endpoint em `docs/endpoint.md`; mudanças no GCP em `docs/mudancas-gcp.md`. **Nunca testar a fila com uma tag inventada** (pode existir no jogo e será ativada).
+
 ## Comandos
 
 ```bash
@@ -37,7 +41,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 - `sql/monitoring.sql`: schema `monitoring` no Neon (views `ingestion_status`, `run_summary`, `player_health`, `fetch_daily`, `battle_gaps`), recriadas a cada execução. Aplicar depois de `schema.sql`.
 - `sql/costs.bigquery.sql`: views de custo no BigQuery (`monitoring.cost_daily`, `monitoring.cost_summary`), aplicar com `bq query --use_legacy_sql=false`.
 - `infra/provision.sh`: IP estático, VM, bucket com lifecycle (Nearline em 30 dias, Coldline em 180) e permissões da conta da VM no bronze.
-- `deploy/crontab.example`: cron diário na VM: coleta às 06:00 UTC e publicação dos CSV às 06:10 UTC.
+- `deploy/crontab.example`: crons da VM. **Em produção desde 2026-12-03:** coleta `*/15` com `ADAPTIVE_MODE=on` (sai sem acordar o Neon quando nada venceu), publicação encadeada (`PUBLISH_AFTER_COLLECT=on`), publicação completa às 06:10 como rede de segurança, reconciliação às 06:30 e a fila de pedidos às :55. Backups dos crons anteriores ficam em `~` na VM (`crontab.antes-*.txt`).
 
 ## Coleta adaptativa (issue #42, plano em `data-royale#51`)
 
