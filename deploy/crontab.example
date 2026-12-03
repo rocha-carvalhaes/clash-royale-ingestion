@@ -8,3 +8,5 @@
 10 6 * * * cd /opt/clash-royale-ingestion && set -a && . ./.env && set +a && .venv/bin/python -m clash_royale_ingestion.publish >> /var/log/clash-royale-publish.log 2>&1
 # Reconciliação bronze → CSV, 20 minutos depois da publicação (issue #45). Código 1 = há batalha faltando: avisa o Healthchecks.
 30 6 * * * cd /opt/clash-royale-ingestion && set -a && . ./.env && set +a && .venv/bin/python -m clash_royale_ingestion.verify >> /var/log/clash-royale-verify.log 2>&1
+# Fila de pedidos de tag, na hora cheia (issue #18); antes da coleta, para o jogador novo entrar na mesma rodada.
+55 * * * * cd /opt/clash-royale-ingestion && set -a && . ./.env && set +a && .venv/bin/python -m clash_royale_ingestion.pedidos >> /var/log/clash-royale-pedidos.log 2>&1

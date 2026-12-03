@@ -12,6 +12,7 @@ class Store(Protocol):
         """(conteúdo, metadados personalizados) ou None se o objeto não existe."""
         ...
     def write(self, name: str, data: bytes, *, content_type: str, cache_control: str | None, metadata: dict[str, str]) -> None: ...
+    def delete(self, name: str) -> None: ...
 
 
 class GcsStore:
@@ -38,6 +39,9 @@ class GcsStore:
         blob.cache_control = cache_control
         blob.metadata = metadata
         blob.upload_from_string(data, content_type=content_type)
+
+    def delete(self, name: str) -> None:
+        self._bucket.blob(name).delete()
 
 
 @dataclass
@@ -66,3 +70,6 @@ class MemoryStore:
     def write(self, name: str, data: bytes, *, content_type: str, cache_control: str | None, metadata: dict[str, str]) -> None:
         self.objetos[name] = (data, dict(metadata))
         self.escritas.append(name)
+
+    def delete(self, name: str) -> None:
+        self.objetos.pop(name, None)
