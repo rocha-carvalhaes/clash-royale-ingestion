@@ -1,4 +1,6 @@
-# Retomada: ingestão e dados (2026-12-01)
+# Retomada: ingestão e dados
+
+> **Atualização de 2026-12-03:** a coleta adaptativa, a publicação encadeada, a reconciliação e o cadastro de tag (endpoint, fila e job) estão **em produção**. O estado completo e o que falta estão em `data-royale/docs/retomada.md` e no `CLAUDE.md` deste repositório (seção "Estado"); o texto abaixo é de 2026-12-01 e fica como histórico.
 
 Atualizado no computador, com acesso ao GCP. A visão do projeto inteiro está em `data-royale/docs/retomada.md` (repositório da página). Aqui, só o que é deste repositório. **A fonte da verdade são as issues abertas e os comentários delas.**
 
