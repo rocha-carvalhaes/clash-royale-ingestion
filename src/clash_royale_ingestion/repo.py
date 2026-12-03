@@ -41,6 +41,19 @@ class Repo:
             "SELECT player_tag, last_battle_at FROM players_watchlist WHERE is_active ORDER BY player_tag"
         ).fetchall()
 
+    def player_state(self, tag: str) -> bool | None:
+        """None se a tag não está na lista; senão, se está ativa."""
+        linha = self._conn.execute("SELECT is_active FROM players_watchlist WHERE player_tag = %s", (tag,)).fetchone()
+        return None if linha is None else bool(linha[0])
+
+    def add_player(self, tag: str) -> None:
+        """Põe o jogador na lista (ou o reativa). Sem `next_fetch_at`, ele vence na próxima coleta."""
+        self._conn.execute(
+            """INSERT INTO players_watchlist (player_tag) VALUES (%s)
+               ON CONFLICT (player_tag) DO UPDATE SET is_active = true""",
+            (tag,),
+        )
+
     def due_players(self, now: datetime) -> list[tuple[str, datetime | None]]:
         """(tag, last_battle_at) de quem venceu: sem agendamento ainda (jogador novo) ou com `next_fetch_at` passado."""
         return self._conn.execute(
