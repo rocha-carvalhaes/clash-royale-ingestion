@@ -7,6 +7,7 @@ Para investigar comportamento inesperado: o que mudou, quando (UTC), como confer
 | Hora (UTC) | Mudança | Origem |
 |---|---|---|
 | 15:23 | Bucket `data-royale-public` criado, com leitura pública sem listagem e CORS | `infra/publicar_bucket.sh` (#29) |
+| 2026-12-03 18:30 | Bucket **privado** `data-royale-requests` criado (us-central1, acesso uniforme, prevenção de acesso público); ciclo de vida: apaga `limites/` com mais de 1 dia e `pedidos/` com mais de 30 | autorizado pelo usuário; fila do cadastro de tag (#18), ainda sem contas de serviço nem permissões |
 | 15:23 | API `secretmanager.googleapis.com` ativada; segredo `pseudonym-secret` (versão 1) criado | #29 |
 | antes de 16:12 | VM: código em `143546a`, variáveis `PUBLIC_BUCKET` e `PSEUDONYM_SECRET` no `.env`, linha de publicação no cron, `/var/log/clash-royale-publish.log` | #29 |
 | 16:28 | Papel `roles/bigquerydatatransfer.serviceAgent` adicionado ao projeto (ver abaixo) | efeito colateral |
