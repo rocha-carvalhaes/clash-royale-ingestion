@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .api import ClashRoyaleClient
 from .config import Config
+from .disjuntor import Disjuntor
 from .healthcheck import Healthcheck
 from .paths import battlelog_object_name
 from .publish import ColetaFeita, Frescor, publicar_coletados
@@ -40,6 +41,9 @@ class RunStats:
     new_battles_total: int = 0
     faixas: dict[str, int] = field(default_factory=dict)  # jogadores por faixa de agendamento (coleta adaptativa)
     coletas: dict[str, ColetaFeita] = field(default_factory=dict)  # quem foi consultado com sucesso: entrada da publicação encadeada
+    falhas_por_codigo: dict[str, int] = field(default_factory=dict)  # falhas por código HTTP (ou classe, sem código), para o resumo do run_log
+    api_fora: bool = False          # o disjuntor encerrou a rodada (issue #63)
+    nao_consultados: int = 0        # jogadores que ficaram para a rodada seguinte por causa disso
 
 
 def run_status(stats: RunStats, fatal: bool) -> tuple[str, int]:
@@ -49,6 +53,18 @@ def run_status(stats: RunStats, fatal: bool) -> tuple[str, int]:
     if stats.tags_failed:
         return "partial", EXIT_PARTIAL
     return "success", EXIT_SUCCESS
+
+
+def resumo_falhas(stats: RunStats) -> str | None:
+    """Texto curto para `run_log.error_message` quando há falhas: quantas, de que tipo e se a rodada parou cedo."""
+    if not stats.tags_failed:
+        return None
+    tipos = ", ".join(f"{n}×{codigo}" for codigo, n in sorted(stats.falhas_por_codigo.items(), key=lambda kv: (-kv[1], kv[0])))
+    texto = f"{stats.tags_failed} falhas" + (f": {tipos}" if tipos else "")
+    if stats.api_fora:
+        texto += (f"; API do jogo fora do ar, rodada encerrada cedo ({stats.nao_consultados} jogador(es) "
+                  "ficam para a próxima rodada)")
+    return texto
 
 
 def deve_gravar_no_bronze(body: bytes | None, battles: BattleStats | None) -> bool:
@@ -99,7 +115,8 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
     repo.update_run_total(run_id, stats.tags_total)
     _log("run_start", run_id=run_id, tags=stats.tags_total, adaptive_mode=modo)
 
-    for tag, previous_battle_at in players:
+    disjuntor = Disjuntor(cfg.api_outage_threshold if modo == "on" else 0)
+    for posicao, (tag, previous_battle_at) in enumerate(players, start=1):
         fetch_id = uuid.uuid4()
         requested_at = datetime.now(timezone.utc)
         res = api.battlelog(tag)
@@ -136,6 +153,7 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
             stats.coletas[tag] = ColetaFeita(
                 Frescor(requested_at, ultima, bool(decisao and decisao.lacuna)), battles.new_count if battles else 0
             )
+            disjuntor.registrar(None)
             stats.tags_ok += 1
             stats.bytes_total += len(res.body)
             if battles:
@@ -143,9 +161,15 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
                 stats.new_battles_total += battles.new_count
             continue
         stats.tags_failed += 1
+        codigo = str(res.status_code) if res.status_code and error_class != "storage_error" else error_class
+        stats.falhas_por_codigo[codigo] = stats.falhas_por_codigo.get(codigo, 0) + 1
         _log("fetch_failed", tag=tag, status=res.status_code, error=error_class)
         if error_class == "forbidden":
             return "403: IP de saída não está cadastrado na chave da API"
+        if disjuntor.registrar(error_class):
+            stats.api_fora, stats.nao_consultados = True, len(players) - posicao
+            _log("api_outage", failures_in_a_row=disjuntor.seguidas, not_queried=stats.nao_consultados)
+            break
     if modo == "on":
         gravar_vencimento(cfg.next_due_file, repo.earliest_due())
     return None
@@ -197,12 +221,16 @@ def run(cfg: Config) -> int:
     try:
         repo = Repo(cfg.neon_dsn)
         repo.start_run(run_id, socket.gethostname())
-        error_message = _ingest(cfg, repo, run_id, stats)
-        status, exit_code = run_status(stats, fatal=error_message is not None)
-        if cfg.publish_after_collect and error_message is None:
+        fatal = _ingest(cfg, repo, run_id, stats)
+        error_message = fatal
+        status, exit_code = run_status(stats, fatal=fatal is not None)
+        if cfg.publish_after_collect and fatal is None:
             falhas, msg = _publicar_apos_coleta(cfg, repo, run_id, stats)
             if falhas:
                 status, exit_code, error_message = "partial", max(exit_code, EXIT_PARTIAL), f"publicação encadeada: {msg}"
+        resumo = resumo_falhas(stats)  # o motivo das falhas da coleta vai para o run_log, junto com o da publicação, se houver
+        if fatal is None and resumo:
+            error_message = f"{error_message}; {resumo}" if error_message else resumo
     except Exception as exc:  # qualquer erro inesperado vira 'crashed' no run_log e alerta
         error_message = f"{type(exc).__name__}: {exc}"
         log.exception("run_crashed")

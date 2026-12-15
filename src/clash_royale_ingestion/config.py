@@ -21,6 +21,8 @@ class Config:
     # Publicação encadeada (issue #44): logo depois da coleta, no mesmo processo (um único despertar do Neon),
     # publica só os jogadores consultados. Exige o bucket público e o segredo da pseudonimização.
     publish_after_collect: bool = False
+    # Disjuntor da coleta (issue #63, só no modo `on`): encerra a rodada depois de tantas falhas seguidas da API; 0 desliga.
+    api_outage_threshold: int = 5
     public_bucket: str | None = None
     pseudonym_secret: str | None = None
 
@@ -35,6 +37,13 @@ class Config:
         modo = os.environ.get("ADAPTIVE_MODE", cls.adaptive_mode).strip().lower()
         if modo not in ("off", "shadow", "on"):
             raise RuntimeError(f"ADAPTIVE_MODE inválido: {modo!r} (use off, shadow ou on)")
+
+        try:
+            limite_disjuntor = int(os.environ.get("API_OUTAGE_THRESHOLD", cls.api_outage_threshold))
+        except ValueError:
+            limite_disjuntor = -1
+        if limite_disjuntor < 0:
+            raise RuntimeError("API_OUTAGE_THRESHOLD inválido (use um inteiro, 0 desliga)")
 
         encadear = os.environ.get("PUBLISH_AFTER_COLLECT", "").strip().lower() in ("1", "true", "on", "yes")
         bucket_publico = os.environ.get("PUBLIC_BUCKET") or None
@@ -54,6 +63,7 @@ class Config:
             adaptive_mode=modo,
             next_due_file=os.environ.get("NEXT_DUE_FILE", cls.next_due_file),
             publish_after_collect=encadear,
+            api_outage_threshold=limite_disjuntor,
             public_bucket=bucket_publico,
             pseudonym_secret=segredo,
         )

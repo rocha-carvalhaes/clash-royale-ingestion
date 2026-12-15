@@ -23,6 +23,7 @@ Exit codes de `main`: `0` sucesso · `1` falha parcial (alguma tag falhou) · `2
 
 - `src/clash_royale_ingestion/main.py`: orquestra a execução (`run` → `_ingest`), calcula `RunStats`/status, grava `run_log`, avisa o Healthchecks.io.
 - `api.py`: `ClashRoyaleClient` com throttle, retentativas com backoff exponencial (só para erros retentáveis) e `FetchResult`.
+- `disjuntor.py` (issue #63): no modo `on`, depois de `API_OUTAGE_THRESHOLD` (5; 0 desliga) falhas seguidas da API (`server_error`, `timeout`, `network_error`) a rodada encerra cedo e quem não foi consultado entra na rodada seguinte; o motivo vai para `run_log.error_message` (`resumo_falhas`, por exemplo "36 falhas: 35×503, 1×500; API do jogo fora do ar..."). Como investigar falhas: `docs/investigar-falhas.md`.
 - `errors.py`: `classify_status` (HTTP → `error_class`) e `is_retryable`. Valores de `error_class`: `timeout`, `network_error`, `rate_limited`, `forbidden`, `not_found`, `server_error`, `storage_error`, `http_<código>`.
 - `storage.py`: `BronzeWriter` grava o corpo como veio (sem reserializar), comprimido, com `if_generation_match=0` (nunca sobrescreve).
 - `paths.py`: nome do objeto `bronze/clash_royale/battlelog/dt=YYYY-MM-DD/hr=HH/tag=<TAG>/<fetch_id>.json.gz` (sempre em UTC); um por coleta **que trouxe batalha nova**.
