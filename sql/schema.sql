@@ -92,3 +92,12 @@ CREATE INDEX IF NOT EXISTS verify_log_started_idx ON verify_log (started_at DESC
 -- pedir a tag (aí `publicar` vira true e todo o histórico coletado é publicado). `origem` diz de onde veio.
 ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS publicar BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS origem   TEXT;
+
+-- Semeadura contínua de adversários (issue #65): `semear_adversarios` marca a tag de origem (cujos adversários entram
+-- sozinhos, como privados); `ultimo_confronto` é a última vez que a origem o enfrentou (ordena quem sai quando a lista
+-- passa do teto); `motivo_saida` diz por que um jogador inativo saiu: 'teto' pode voltar se for enfrentado de novo,
+-- 'remocao' (pedido de remoção) nunca volta. Desativação manual por pedido de remoção:
+--   UPDATE players_watchlist SET is_active = false, motivo_saida = 'remocao' WHERE player_tag = '#TAG';
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS semear_adversarios BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS ultimo_confronto    TIMESTAMPTZ;
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS motivo_saida        TEXT;

@@ -4,6 +4,16 @@ import os
 from dataclasses import dataclass
 
 
+def _inteiro(nome: str, padrao: int, *, minimo: int) -> int:
+    try:
+        valor = int(os.environ.get(nome, padrao))
+    except ValueError:
+        valor = minimo - 1
+    if valor < minimo:
+        raise RuntimeError(f"{nome} inválido (use um inteiro a partir de {minimo})")
+    return valor
+
+
 @dataclass(frozen=True)
 class Config:
     api_token: str
@@ -23,6 +33,12 @@ class Config:
     publish_after_collect: bool = False
     # Disjuntor da coleta (issue #63, só no modo `on`): encerra a rodada depois de tantas falhas seguidas da API; 0 desliga.
     api_outage_threshold: int = 5
+    # Semeadura contínua de adversários (issue #65): quem está marcado como origem tem os adversários das batalhas novas
+    # inseridos como privados; passando do teto, sai quem foi enfrentado há mais tempo. Rodada mais lenta que o limite
+    # (segundos) vira `partial` com mensagem, o que aciona o Healthchecks; 0 desliga o aviso.
+    seed_opponents: bool = False
+    opponent_cap: int = 1000
+    run_slow_seconds: int = 720
     public_bucket: str | None = None
     pseudonym_secret: str | None = None
 
@@ -64,6 +80,9 @@ class Config:
             next_due_file=os.environ.get("NEXT_DUE_FILE", cls.next_due_file),
             publish_after_collect=encadear,
             api_outage_threshold=limite_disjuntor,
+            seed_opponents=os.environ.get("SEED_OPPONENTS", "").strip().lower() in ("1", "true", "on", "yes"),
+            opponent_cap=_inteiro("TETO_ADVERSARIOS", cls.opponent_cap, minimo=1),
+            run_slow_seconds=_inteiro("RUN_SLOW_SECONDS", cls.run_slow_seconds, minimo=0),
             public_bucket=bucket_publico,
             pseudonym_secret=segredo,
         )

@@ -10,7 +10,8 @@ Uso:
   python -m clash_royale_ingestion.semear_adversarios --origem 2Q0YUJ09R --gravar   # insere na watchlist
 Opções: --min-confrontos N (só quem foi enfrentado N vezes ou mais), --desde AAAA-MM-DD (só batalhas dessa data em
 diante), --limite N (os N mais enfrentados). Por padrão, todos. A saída traz só contagens, nunca as tags.
-Variáveis: GCS_BUCKET (bronze) e NEON_DSN (para saber quem já está na lista e para gravar).
+Variáveis: GCS_BUCKET (bronze), NEON_DSN (para saber quem já está na lista e para gravar) e TETO_ADVERSARIOS (1000).
+Depois de gravar, o que passar do teto sai: os adversários enfrentados há mais tempo deixam de ser coletados.
 Saída: 0 sucesso, 2 fatal.
 """
 from __future__ import annotations
@@ -42,6 +43,45 @@ class Resultado:
     candidatos: list[str] = field(default_factory=list)         # os que entrariam (depois dos filtros)
     por_confrontos: Counter = field(default_factory=Counter)    # quantos candidatos foram enfrentados 1, 2, 3... vezes
     batalhas: int = 0                                           # batalhas distintas lidas
+
+
+def adversarios_do_corpo(corpo: bytes, origem: str, desde: datetime | None = None) -> dict[str, datetime]:
+    """Adversários de um corpo bruto do battlelog da origem: tag -> horário do confronto mais recente.
+
+    `desde`: só batalhas mais novas que isso (na coleta contínua, o horário da última batalha já vista). Corpo que
+    não é uma lista de batalhas, tag fora do formato do jogo e a própria origem são ignorados.
+    """
+    origem = normalize_tag(origem)
+    try:
+        batalhas = json.loads(corpo)
+    except ValueError:
+        return {}
+    if not isinstance(batalhas, list):
+        return {}
+    achados: dict[str, datetime] = {}
+    for b in batalhas:
+        if not isinstance(b, dict) or not b.get("battleTime"):
+            continue
+        quando = datetime.strptime(b["battleTime"], "%Y%m%dT%H%M%S.%fZ").replace(tzinfo=timezone.utc)
+        if desde is not None and quando <= desde:
+            continue
+        if origem not in {normalize_tag(p["tag"]) for p in b.get("team", []) if p.get("tag")}:
+            continue
+        for p in b.get("opponent", []):
+            if not p.get("tag"):
+                continue
+            tag = normalize_tag(p["tag"])
+            if tag != origem and TAG_VALIDA.match(tag) and (tag not in achados or quando > achados[tag]):
+                achados[tag] = quando
+    return achados
+
+
+def escolher_expulsos(ativos: list[tuple[str, datetime]], teto: int) -> list[str]:
+    """Quem sai quando os adversários semeados ativos passam do teto: os enfrentados há mais tempo (desempate pela tag)."""
+    excesso = len(ativos) - teto
+    if excesso <= 0:
+        return []
+    return [t for t, _ in sorted(ativos, key=lambda a: (a[1], a[0]))[:excesso]]
 
 
 def extrair_adversarios(bronze: Store, origem: str, desde: datetime | None = None) -> tuple[dict[str, set[str]], int]:
@@ -107,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         origem = normalize_tag(args.origem)
         desde = datetime.strptime(args.desde, "%Y-%m-%d").replace(tzinfo=timezone.utc) if args.desde else None
         bronze_bucket = os.environ["GCS_BUCKET"]
+        teto = int(os.environ.get("TETO_ADVERSARIOS", "1000"))
     except KeyError as exc:
         log.error("variável de ambiente ausente: %s", exc.args[0])
         return 2
@@ -138,10 +179,16 @@ def main(argv: list[str] | None = None) -> int:
         if r.candidatos:
             log.info("por número de confrontos: %s", ", ".join(f"{n}×: {q}" for n, q in sorted(r.por_confrontos.items())))
         if not args.gravar:
-            log.info("simulação: nada foi gravado. Use --gravar para inserir (com publicar = false).")
+            log.info("simulação: nada foi gravado. Use --gravar para inserir (com publicar = false). Teto de adversários semeados: %d.", teto)
             return 0
-        entraram = repo.seed_private_players(r.candidatos, origem=f"adversario:{origem}")
+        ultimo = {t_: datetime.strptime(max(confrontos[t_]), "%Y%m%dT%H%M%S.%fZ").replace(tzinfo=timezone.utc)
+                  for t_ in r.candidatos}
+        entraram = repo.seed_private_players(ultimo, origem=f"adversario:{origem}")
         log.info("inseridos na watchlist (coleta sem publicação): %d", entraram)
+        expulsos = escolher_expulsos(repo.active_seeded(), teto)
+        if expulsos:
+            repo.deactivate(expulsos, "teto")
+            log.info("acima do teto de %d adversários semeados: %d pararam de ser coletados (os enfrentados há mais tempo)", teto, len(expulsos))
         return 0
     except Exception:
         log.exception("falha fatal")

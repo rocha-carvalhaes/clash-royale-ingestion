@@ -35,6 +35,7 @@ FROM publish_log WHERE status <> 'success' AND started_at > now() - interval '7 
 | `forbidden` (403) | O IP de saída da VM não bate com a chave da API | Fatal; ver `docs/mudancas-gcp.md` (IP estático e chave) |
 | `rate_limited` (429) | Pedidos demais | Aumentar `CLASH_ROYALE_REQUEST_INTERVAL_S` |
 | `not_found` (404) do mesmo jogador, vários dias | Conta apagada ou tag errada | Decidir se desativa o jogador (hoje ele recua para 1 h e continua tentando) |
+| `rodada lenta: X min para N jogadores` em `error_message` | A rodada passou de `RUN_SLOW_SECONDS` (12 min): lista grande demais, API lenta ou muita gente vencendo junto | Ver `docs/semear-adversarios.md` (teto de adversários) e a duração das rodadas em `run_log` |
 | `storage_error` | Falha ao gravar no GCS, quase sempre permissão | `docs/mudancas-gcp.md`, seção "Se algo falhar" |
 
 ## Confirmar que a recuperação aconteceu

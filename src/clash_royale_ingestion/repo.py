@@ -63,16 +63,42 @@ class Repo:
     def set_published(self, tag: str, publicar: bool) -> None:
         self._conn.execute("UPDATE players_watchlist SET publicar = %s WHERE player_tag = %s", (publicar, tag))
 
-    def seed_private_players(self, tags: list[str], origem: str) -> int:
-        """Insere jogadores só para coleta (`publicar = false`). Quem já está na lista não muda. Devolve quantos entraram."""
+    def seed_private_players(self, adversarios: dict[str, datetime | None], origem: str) -> int:
+        """Insere adversários só para coleta (`publicar = false`), com a data do último confronto.
+
+        Quem já está na lista não muda, exceto um adversário semeado que saiu por causa do teto: ele volta (e `ultimo_confronto`
+        avança). Quem saiu por pedido de remoção, ou já é um jogador público, nunca é tocado. Devolve quantos são novos na lista.
+        """
         antes = len(self.all_player_tags())
         with self._conn.cursor() as cur:
             cur.executemany(
-                """INSERT INTO players_watchlist (player_tag, publicar, origem) VALUES (%s, false, %s)
-                   ON CONFLICT (player_tag) DO NOTHING""",
-                [(t, origem) for t in tags],
+                """INSERT INTO players_watchlist (player_tag, publicar, origem, ultimo_confronto) VALUES (%s, false, %s, %s)
+                   ON CONFLICT (player_tag) DO UPDATE SET
+                       ultimo_confronto = GREATEST(players_watchlist.ultimo_confronto, EXCLUDED.ultimo_confronto),
+                       is_active = CASE WHEN players_watchlist.motivo_saida = 'teto' THEN true ELSE players_watchlist.is_active END,
+                       motivo_saida = CASE WHEN players_watchlist.motivo_saida = 'teto' THEN NULL ELSE players_watchlist.motivo_saida END
+                   WHERE players_watchlist.origem LIKE 'adversario:%%' AND NOT players_watchlist.publicar""",
+                [(t, origem, quando) for t, quando in adversarios.items()],
             )
         return len(self.all_player_tags()) - antes
+
+    def origin_players(self) -> set[str]:
+        """Jogadores ativos marcados para semear os adversários das batalhas novas (`semear_adversarios`)."""
+        return {t for (t,) in self._conn.execute(
+            "SELECT player_tag FROM players_watchlist WHERE is_active AND semear_adversarios").fetchall()}
+
+    def active_seeded(self) -> list[tuple[str, datetime]]:
+        """(tag, quando saiu da fila de relevância) dos adversários semeados ainda ativos: `ultimo_confronto` ou, sem ele, a entrada."""
+        return self._conn.execute(
+            """SELECT player_tag, coalesce(ultimo_confronto, added_at) FROM players_watchlist
+               WHERE is_active AND NOT publicar AND origem LIKE 'adversario:%'"""
+        ).fetchall()
+
+    def deactivate(self, tags: list[str], motivo: str) -> None:
+        """Para de coletar (o histórico fica no bronze) e registra o motivo da saída."""
+        with self._conn.cursor() as cur:
+            cur.executemany("UPDATE players_watchlist SET is_active = false, motivo_saida = %s WHERE player_tag = %s",
+                            [(motivo, t) for t in tags])
 
     def player_state(self, tag: str) -> bool | None:
         """None se a tag não está na lista; senão, se está ativa."""
@@ -85,7 +111,7 @@ class Repo:
         Sem `next_fetch_at`, ele vence na próxima coleta."""
         self._conn.execute(
             """INSERT INTO players_watchlist (player_tag) VALUES (%s)
-               ON CONFLICT (player_tag) DO UPDATE SET is_active = true, publicar = true""",
+               ON CONFLICT (player_tag) DO UPDATE SET is_active = true, publicar = true, motivo_saida = NULL""",
             (tag,),
         )
 
