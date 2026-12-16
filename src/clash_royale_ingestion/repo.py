@@ -41,16 +41,51 @@ class Repo:
             "SELECT player_tag, last_battle_at FROM players_watchlist WHERE is_active ORDER BY player_tag"
         ).fetchall()
 
+    def publishable_players(self) -> list[tuple[str, datetime | None]]:
+        """Jogadores ativos cujo histórico vai para o bucket público (`publicar`). Os outros só são coletados (issue #65)."""
+        return self._conn.execute(
+            "SELECT player_tag, last_battle_at FROM players_watchlist WHERE is_active AND publicar ORDER BY player_tag"
+        ).fetchall()
+
+    def private_tags(self) -> set[str]:
+        """Tags coletadas, mas que **não** se publicam (adversários semeados, issue #65)."""
+        return {t for (t,) in self._conn.execute("SELECT player_tag FROM players_watchlist WHERE NOT publicar").fetchall()}
+
+    def all_player_tags(self) -> set[str]:
+        """Toda tag que já esteve na lista, ativa ou não."""
+        return {t for (t,) in self._conn.execute("SELECT player_tag FROM players_watchlist").fetchall()}
+
+    def is_published(self, tag: str) -> bool | None:
+        """None se a tag não está na lista; senão, se o histórico dela é público."""
+        linha = self._conn.execute("SELECT publicar FROM players_watchlist WHERE player_tag = %s", (tag,)).fetchone()
+        return None if linha is None else bool(linha[0])
+
+    def set_published(self, tag: str, publicar: bool) -> None:
+        self._conn.execute("UPDATE players_watchlist SET publicar = %s WHERE player_tag = %s", (publicar, tag))
+
+    def seed_private_players(self, tags: list[str], origem: str) -> int:
+        """Insere jogadores só para coleta (`publicar = false`). Quem já está na lista não muda. Devolve quantos entraram."""
+        antes = len(self.all_player_tags())
+        with self._conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO players_watchlist (player_tag, publicar, origem) VALUES (%s, false, %s)
+                   ON CONFLICT (player_tag) DO NOTHING""",
+                [(t, origem) for t in tags],
+            )
+        return len(self.all_player_tags()) - antes
+
     def player_state(self, tag: str) -> bool | None:
         """None se a tag não está na lista; senão, se está ativa."""
         linha = self._conn.execute("SELECT is_active FROM players_watchlist WHERE player_tag = %s", (tag,)).fetchone()
         return None if linha is None else bool(linha[0])
 
     def add_player(self, tag: str) -> None:
-        """Põe o jogador na lista (ou o reativa). Sem `next_fetch_at`, ele vence na próxima coleta."""
+        """Põe o jogador na lista (ou o reativa) **e publica o histórico dele**: quem chega aqui pediu a própria tag.
+
+        Sem `next_fetch_at`, ele vence na próxima coleta."""
         self._conn.execute(
             """INSERT INTO players_watchlist (player_tag) VALUES (%s)
-               ON CONFLICT (player_tag) DO UPDATE SET is_active = true""",
+               ON CONFLICT (player_tag) DO UPDATE SET is_active = true, publicar = true""",
             (tag,),
         )
 

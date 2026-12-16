@@ -180,13 +180,15 @@ def _publicar_apos_coleta(cfg: Config, repo: Repo, run_id: str, stats: RunStats,
 
     Nunca levanta: uma falha aqui não apaga o resultado da coleta, mas vira status `partial` e alerta.
     """
-    if not stats.coletas:
+    privados = repo.private_tags()  # adversários semeados (issue #65): coletados, nunca publicados
+    coletas = {t: c for t, c in stats.coletas.items() if t not in privados}
+    if not coletas:
         return 0, None
     pub_id = f"{run_id}-pub"
     try:
-        repo.start_publish(pub_id, len(stats.coletas), full_run=False)
+        repo.start_publish(pub_id, len(coletas), full_run=False)
         resumo = publicar_coletados(
-            bronze or GcsStore(cfg.gcs_bucket), publico or GcsStore(cfg.public_bucket), stats.coletas,
+            bronze or GcsStore(cfg.gcs_bucket), publico or GcsStore(cfg.public_bucket), coletas,
             Pseudonymizer(cfg.pseudonym_secret or ""),
         )
     except Exception as exc:

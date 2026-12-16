@@ -87,3 +87,8 @@ CREATE TABLE IF NOT EXISTS verify_log (
     error_message        TEXT
 );
 CREATE INDEX IF NOT EXISTS verify_log_started_idx ON verify_log (started_at DESC);
+
+-- Adversários semeados na lista (issue #65): coletados, mas **sem página nem CSV público** até o próprio jogador
+-- pedir a tag (aí `publicar` vira true e todo o histórico coletado é publicado). `origem` diz de onde veio.
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS publicar BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE players_watchlist ADD COLUMN IF NOT EXISTS origem   TEXT;

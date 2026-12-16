@@ -338,7 +338,7 @@ def _executar(args, resumo_texto: list[str]) -> int:
             from .repo import Repo
 
             repo = Repo(os.environ["NEON_DSN"])
-            tags = [t for t, _ in repo.active_players()]
+            tags = [t for t, _ in repo.publishable_players()]  # os privados (issue #65) só são coletados
         if repo is None and os.environ.get("NEON_DSN") and not args.dry_run:
             from .repo import Repo
 
