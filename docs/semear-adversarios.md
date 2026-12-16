@@ -40,7 +40,7 @@ O código novo consulta as colunas novas; sem elas, a coleta e a publicação qu
 `--min-confrontos N`, `--desde AAAA-MM-DD`, `--limite N`. Sem elas, todos.
 
 ## Tamanho e custo (estimativa)
-Na amostra real, 30 batalhas tinham 30 adversários distintos; com ~8 batalhas por dia, entram ~8 adversários por dia. Um objeto do bronze é gzip: ~13 KB (190 KB só descomprimido). Com ~1.000 adversários e ~5 objetos por dia cada, são ~65 MB por dia e ~150 mil gravações por mês, na ordem de poucos dólares no pior caso; as consultas à API não custam. Medir após uma semana.
+Na amostra real, 30 batalhas tinham 30 adversários distintos; com ~8 batalhas por dia, entram ~8 adversários por dia. Um objeto do bronze é gzip: ~13 KB (190 KB só descomprimido). Com ~1.000 adversários e ~5 objetos por dia cada, são ~65 MB por dia e ~150 mil gravações por mês, o que dá menos de um dólar por mês em gravações e armazenamento (tabela de preços do GCS, estimativa); as consultas à API não custam. Medir após uma semana.
 
 ## Privacidade
 A saída do script nunca mostra tags; as tags dos adversários só existem no bronze e, depois de semeadas, na tabela `players_watchlist`. Não as cole em issues, no chat nem em commits.
