@@ -4,6 +4,7 @@ import json
 import logging
 import socket
 import sys
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from .publish import ColetaFeita, Frescor, publicar_coletados
 from .pseudonym import Pseudonymizer
 from .repo import BattleStats, Repo, battle_stats, battle_times
 from .schedule import Agenda, decidir
+from .semear_adversarios import adversarios_do_corpo, escolher_expulsos
 from .storage import BronzeWriter
 from .stores import GcsStore
 
@@ -44,6 +46,9 @@ class RunStats:
     falhas_por_codigo: dict[str, int] = field(default_factory=dict)  # falhas por código HTTP (ou classe, sem código), para o resumo do run_log
     api_fora: bool = False          # o disjuntor encerrou a rodada (issue #63)
     nao_consultados: int = 0        # jogadores que ficaram para a rodada seguinte por causa disso
+    adversarios: dict[str, datetime] = field(default_factory=dict)  # semeados nesta rodada: tag -> confronto mais recente (issue #65)
+    semeados_novos: int = 0
+    saidos_pelo_teto: int = 0
 
 
 def run_status(stats: RunStats, fatal: bool) -> tuple[str, int]:
@@ -99,6 +104,24 @@ def gravar_vencimento(arquivo: str, quando: datetime | None) -> None:
         _log("next_due_file_failed", error=repr(exc))
 
 
+def _semear_adversarios(cfg: Config, repo: Repo, stats: RunStats) -> None:
+    """Insere os adversários das batalhas novas (como privados) e aplica o teto. Nunca derruba a coleta (issue #65)."""
+    if not cfg.seed_opponents:
+        return
+    try:
+        if stats.adversarios:
+            origem = ",".join(sorted(repo.origin_players()))
+            stats.semeados_novos = repo.seed_private_players(stats.adversarios, origem=f"adversario:{origem}")
+        expulsos = escolher_expulsos(repo.active_seeded(), cfg.opponent_cap)
+        if expulsos:
+            repo.deactivate(expulsos, "teto")
+            stats.saidos_pelo_teto = len(expulsos)
+        _log("opponents_seeded", seen=len(stats.adversarios), new=stats.semeados_novos, left_by_cap=stats.saidos_pelo_teto,
+             cap=cfg.opponent_cap)
+    except Exception:
+        log.exception("falha ao semear os adversários")
+
+
 def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=None, api=None) -> str | None:
     """Processa a watchlist. Retorna a mensagem de erro fatal, ou None.
 
@@ -115,6 +138,7 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
     repo.update_run_total(run_id, stats.tags_total)
     _log("run_start", run_id=run_id, tags=stats.tags_total, adaptive_mode=modo)
 
+    origens = repo.origin_players() if cfg.seed_opponents else set()   # quem semeia os adversários (issue #65)
     disjuntor = Disjuntor(cfg.api_outage_threshold if modo == "on" else 0)
     for posicao, (tag, previous_battle_at) in enumerate(players, start=1):
         fetch_id = uuid.uuid4()
@@ -154,6 +178,10 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
                 Frescor(requested_at, ultima, bool(decisao and decisao.lacuna)), battles.new_count if battles else 0
             )
             disjuntor.registrar(None)
+            if tag in origens and res.body is not None:
+                for adv, quando in adversarios_do_corpo(res.body, tag, previous_battle_at).items():
+                    if adv not in stats.adversarios or quando > stats.adversarios[adv]:
+                        stats.adversarios[adv] = quando
             stats.tags_ok += 1
             stats.bytes_total += len(res.body)
             if battles:
@@ -170,6 +198,7 @@ def _ingest(cfg: Config, repo: Repo, run_id: str, stats: RunStats, *, writer=Non
             stats.api_fora, stats.nao_consultados = True, len(players) - posicao
             _log("api_outage", failures_in_a_row=disjuntor.seguidas, not_queried=stats.nao_consultados)
             break
+    _semear_adversarios(cfg, repo, stats)
     if modo == "on":
         gravar_vencimento(cfg.next_due_file, repo.earliest_due())
     return None
@@ -180,13 +209,15 @@ def _publicar_apos_coleta(cfg: Config, repo: Repo, run_id: str, stats: RunStats,
 
     Nunca levanta: uma falha aqui não apaga o resultado da coleta, mas vira status `partial` e alerta.
     """
-    if not stats.coletas:
+    privados = repo.private_tags()  # adversários semeados (issue #65): coletados, nunca publicados
+    coletas = {t: c for t, c in stats.coletas.items() if t not in privados}
+    if not coletas:
         return 0, None
     pub_id = f"{run_id}-pub"
     try:
-        repo.start_publish(pub_id, len(stats.coletas), full_run=False)
+        repo.start_publish(pub_id, len(coletas), full_run=False)
         resumo = publicar_coletados(
-            bronze or GcsStore(cfg.gcs_bucket), publico or GcsStore(cfg.public_bucket), stats.coletas,
+            bronze or GcsStore(cfg.gcs_bucket), publico or GcsStore(cfg.public_bucket), coletas,
             Pseudonymizer(cfg.pseudonym_secret or ""),
         )
     except Exception as exc:
@@ -217,6 +248,7 @@ def run(cfg: Config) -> int:
     health = Healthcheck(cfg.healthcheck_ping_url)
     health.start()
     repo: Repo | None = None
+    inicio = time.monotonic()
     status, exit_code, error_message = "crashed", EXIT_FATAL, None
     try:
         repo = Repo(cfg.neon_dsn)
@@ -231,6 +263,13 @@ def run(cfg: Config) -> int:
         resumo = resumo_falhas(stats)  # o motivo das falhas da coleta vai para o run_log, junto com o da publicação, se houver
         if fatal is None and resumo:
             error_message = f"{error_message}; {resumo}" if error_message else resumo
+        duracao = time.monotonic() - inicio
+        if fatal is None and cfg.run_slow_seconds and duracao > cfg.run_slow_seconds:  # a rodada se aproxima do intervalo do cron
+            lenta = f"rodada lenta: {duracao / 60:.1f} min para {stats.tags_total} jogadores (limite {cfg.run_slow_seconds / 60:.0f} min)"
+            _log("run_slow", seconds=round(duracao), players=stats.tags_total)
+            error_message = f"{error_message}; {lenta}" if error_message else lenta
+            if status == "success":
+                status, exit_code = "partial", max(exit_code, EXIT_PARTIAL)
     except Exception as exc:  # qualquer erro inesperado vira 'crashed' no run_log e alerta
         error_message = f"{type(exc).__name__}: {exc}"
         log.exception("run_crashed")

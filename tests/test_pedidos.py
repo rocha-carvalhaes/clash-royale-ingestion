@@ -12,9 +12,17 @@ AGORA = datetime(2026, 12, 3, 18, 0, tzinfo=timezone.utc)
 
 
 class RepoFalso:
-    def __init__(self, existentes=None):
+    def __init__(self, existentes=None, privados=()):
         self.estado = dict(existentes or {})  # tag -> ativo
-        self.adicionados = []
+        self.privados = set(privados)         # adversários semeados: coletados e não publicados
+        self.adicionados, self.liberados = [], []
+
+    def is_published(self, tag):
+        return None if tag not in self.estado else tag not in self.privados
+
+    def set_published(self, tag, publicar):
+        (self.privados.discard if publicar else self.privados.add)(tag)
+        self.liberados.append(tag)
 
     def player_state(self, tag):
         return self.estado.get(tag)
@@ -167,3 +175,35 @@ def test_main_sem_variaveis_e_codigo_2_e_avisa_o_healthchecks(monkeypatch):
     for k in ("REQUESTS_BUCKET", "PUBLIC_BUCKET", "NEON_DSN", "CLASH_ROYALE_API_TOKEN"):
         monkeypatch.delenv(k, raising=False)
     assert ped.main([]) == 2 and "REQUESTS_BUCKET" in Registro.chamadas[-1][2]
+
+
+def test_adversario_semeado_que_pede_a_propria_tag_passa_a_ser_publicado():
+    """Issue #65: coletado em privado; ao pedir a tag, o histórico já coletado é liberado."""
+    fila, publico = MemoryStore(), MemoryStore()
+    pedir(fila, "#P0Y")
+    repo, api, liberados = RepoFalso(existentes={"#P0Y": True}, privados={"#P0Y"}), ApiFalsa(), []
+    r = ped.processar(fila, publico, repo, api, agora=AGORA, liberar=liberados.append)
+    assert r.estados == {"#P0Y": "ativo"} and r.liberados == ["#P0Y"]
+    assert repo.is_published("#P0Y") is True and liberados == ["#P0Y"]
+    assert api.chamadas == [], "já estava na lista: não gasta chamada da API"
+
+
+def test_jogador_ja_publico_nao_e_liberado_de_novo():
+    fila, publico = MemoryStore(), MemoryStore()
+    pedir(fila, "#P0Y")
+    repo, liberados = RepoFalso(existentes={"#P0Y": True}), []
+    r = ped.processar(fila, publico, repo, ApiFalsa(), agora=AGORA, liberar=liberados.append)
+    assert r.liberados == [] and liberados == [] and repo.liberados == []
+
+
+def test_falha_ao_publicar_o_historico_liberado_nao_derruba_o_pedido():
+    fila, publico = MemoryStore(), MemoryStore()
+    pedir(fila, "#P0Y")
+    repo = RepoFalso(existentes={"#P0Y": True}, privados={"#P0Y"})
+
+    def quebrado(tag):
+        raise OSError("bucket fora do ar")
+
+    r = ped.processar(fila, publico, repo, ApiFalsa(), agora=AGORA, liberar=quebrado)
+    assert r.estados == {"#P0Y": "ativo"} and repo.is_published("#P0Y") is True
+    assert list(fila.list(ped.PREFIXO_FILA)) == [], "o pedido sai da fila; a rodada diária completa publica"

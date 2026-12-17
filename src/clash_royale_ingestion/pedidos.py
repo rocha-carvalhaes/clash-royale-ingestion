@@ -4,7 +4,8 @@ O endpoint (Cloud Run) só valida o formato e o captcha e grava um arquivo `pedi
 nunca fala com o Neon. Este job lê a fila, e para cada pedido:
 
   tag inválida        status `invalida`
-  já está na lista    status `ativo`
+  já está na lista    status `ativo`; se era um adversário semeado só para coleta (`publicar = false`, issue #65), o pedido
+                      libera a publicação e todo o histórico já coletado sai para o bucket público
   a API diz 404       status `nao_encontrado`
   a API diz 200       entra na lista (aprovação automática) e o status vira `ativo`; a coleta normal faz a
                       primeira consulta, o bronze e a publicação (jogador novo vence na hora)
@@ -56,6 +57,7 @@ class ResultadoPedidos:
     estados: dict[str, str] = field(default_factory=dict)  # tag -> estado gravado nesta rodada
     esperando: int = 0                                      # pedidos que ficaram para a próxima rodada
     erros: int = 0
+    liberados: list[str] = field(default_factory=list)      # adversários semeados que pediram a tag e passaram a ser publicados
 
     def contar(self, estado: str) -> int:
         return sum(1 for e in self.estados.values() if e == estado)
@@ -76,7 +78,8 @@ def _ler_pedido(fila: Store, nome: str) -> dict | None:
 
 
 def processar(fila: Store, publico: Store, repo, api: ClashRoyaleClient, *, agora: datetime | None = None,
-              max_por_rodada: int = MAX_POR_RODADA) -> ResultadoPedidos:
+              max_por_rodada: int = MAX_POR_RODADA, liberar=None) -> ResultadoPedidos:
+    """`liberar(tag)`: publica o histórico já coletado de quem acabou de pedir a própria tag (sem ele, a rodada diária faz)."""
     agora = agora or datetime.now(timezone.utc)
     r = ResultadoPedidos()
     pedidos = []
@@ -102,6 +105,14 @@ def processar(fila: Store, publico: Store, repo, api: ClashRoyaleClient, *, agor
             r.estados[tag] = "invalida"
             continue
         if repo.player_state(tag) is True:
+            if repo.is_published(tag) is False:  # adversário semeado que pediu a própria tag (issue #65)
+                repo.set_published(tag, True)
+                r.liberados.append(tag)
+                if liberar is not None:
+                    try:
+                        liberar(tag)
+                    except Exception:  # a rodada diária completa publica de qualquer jeito
+                        log.exception("falha ao publicar o histórico liberado de %s", tag)
             _gravar_status(publico, tag, "ativo", agora)
             fila.delete(nome)
             r.estados[tag] = "ativo"
@@ -143,6 +154,25 @@ def main(argv: list[str] | None = None) -> int:
     return codigo
 
 
+def _publicador_do_historico(repo, publico_bucket: str):
+    """Função que publica já o histórico de um jogador liberado; None se faltar o bronze ou o segredo (a rodada diária resolve)."""
+    bronze, segredo = os.environ.get("GCS_BUCKET"), os.environ.get("PSEUDONYM_SECRET")
+    if not bronze or not segredo:
+        log.warning("sem GCS_BUCKET ou PSEUDONYM_SECRET: o histórico liberado sai na rodada diária de publicação")
+        return None
+    from .publish import publicar
+    from .pseudonym import Pseudonymizer
+
+    def liberar(tag: str) -> None:
+        # Jogador sem CSV publicado: a listagem do bronze vai do início, então sai todo o histórico coletado.
+        resumo = publicar(GcsStore(bronze), GcsStore(publico_bucket), [tag], Pseudonymizer(segredo),
+                          frescores=repo.player_freshness())
+        if resumo.falhas:
+            raise RuntimeError("; ".join(resumo.falhas.values()))
+
+    return liberar
+
+
 def _executar(texto: list[str]) -> int:
     repo = None
     try:
@@ -158,8 +188,9 @@ def _executar(texto: list[str]) -> int:
         repo = Repo(dsn)
         api = ClashRoyaleClient(token, os.environ.get("CLASH_ROYALE_API_BASE", "https://api.clashroyale.com/v1"),
                                 float(os.environ.get("CLASH_ROYALE_REQUEST_INTERVAL_S", "0.2")), 4, 20.0)
+        liberar = _publicador_do_historico(repo, publico_bucket)
         r = processar(GcsStore(fila_bucket), GcsStore(publico_bucket), repo, api,
-                      max_por_rodada=int(os.environ.get("MAX_PEDIDOS_POR_RODADA", MAX_POR_RODADA)))
+                      max_por_rodada=int(os.environ.get("MAX_PEDIDOS_POR_RODADA", MAX_POR_RODADA)), liberar=liberar)
     except Exception as exc:
         log.exception("falha fatal")
         texto.append(f"falha fatal: {type(exc).__name__}: {exc}")
@@ -168,7 +199,7 @@ def _executar(texto: list[str]) -> int:
         if repo is not None:
             repo.close()
     texto.append(f"ativos={r.contar('ativo')} nao_encontrados={r.contar('nao_encontrado')} invalidos={r.contar('invalida')} "
-                 f"indisponiveis={r.contar('indisponivel')} erros={r.erros} esperando={r.esperando}")
+                 f"indisponiveis={r.contar('indisponivel')} liberados={len(r.liberados)} erros={r.erros} esperando={r.esperando}")
     log.info(texto[-1])
     return 1 if r.erros else 0
 

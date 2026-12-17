@@ -138,6 +138,11 @@ def test_falha_de_um_jogador_nao_impede_os_outros_e_aparece_nas_falhas():
 # ---- coleta → publicação, com o repo falso ----
 
 class Repo:
+    privados = set()
+
+    def private_tags(self):
+        return self.privados
+
     def __init__(self):
         self.iniciadas, self.finalizadas = [], []
 
@@ -216,3 +221,21 @@ def test_config_exige_bucket_e_segredo_para_encadear(monkeypatch):
     monkeypatch.setenv("PUBLIC_BUCKET", "p")
     monkeypatch.setenv("PSEUDONYM_SECRET", "segredo-de-teste-0123456789")
     assert Config.from_env().publish_after_collect
+
+
+def test_adversario_semeado_e_coletado_mas_nunca_publicado():
+    """Issue #65: quem tem `publicar = false` fica fora da publicação encadeada (nem o JSON sai)."""
+    bronze, publico, repo = MemoryStore(), MemoryStore(), Repo()
+    repo.privados = {"#B"}
+    publico.put(objeto_nome("#A"), json.dumps({"name": "Ana"}).encode())
+    stats = RunStats()
+    stats.coletas = {"#A": ColetaFeita(Frescor(T)), "#B": ColetaFeita(Frescor(T))}
+    falhas, msg = _publicar_apos_coleta(_cfg(), repo, "r", stats, bronze=bronze, publico=publico)
+    assert (falhas, msg) == (0, None)
+    assert repo.iniciadas[0][1] == 1, "só o jogador público conta na rodada"
+    assert objeto_nome("#B") not in publico.objetos and objeto_publico("#B") not in publico.objetos
+    repo2 = Repo()
+    repo2.privados = {"#B"}
+    stats2 = RunStats()
+    stats2.coletas = {"#B": ColetaFeita(Frescor(T))}
+    assert _publicar_apos_coleta(_cfg(), repo2, "r2", stats2, bronze=bronze, publico=publico) == (0, None) and repo2.iniciadas == []
