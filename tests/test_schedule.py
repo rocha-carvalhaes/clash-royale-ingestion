@@ -76,10 +76,10 @@ def test_primeira_consulta_de_quem_joga_e_marcada_como_nova():
     assert d.faixa == "novo" and d.intervalo == INTERVALO_ATIVO and not d.lacuna
 
 
-def test_jogador_pesado_vai_a_15_min():
+def test_jogador_pesado_segue_a_cadencia_de_1_hora():
     tempos = batalhas(T0, [i * 0.25 for i in range(LOG_API)])          # 30 batalhas em 7,5 h = 96 por dia
     d = decidir(Agenda(), tempos, T0, novas=8, primeira=False)
-    assert d.faixa == "pesado" and d.intervalo == INTERVALO_MIN
+    assert d.faixa == "pesado" and d.intervalo == INTERVALO_ATIVO
 
 
 def test_log_cheio_usa_a_janela_das_30_e_nao_24_horas():
@@ -153,11 +153,13 @@ def sintetico(dias, sessoes, por_sessao, semente=7):
     ini = datetime(2026, 11, 18, tzinfo=UTC)
     out = []
     for d in range(dias):
+        livre = ini                    # uma pessoa só joga uma partida por vez: sessões não se sobrepõem
         for _ in range(sessoes):
-            t = ini + timedelta(days=d, hours=rnd.uniform(6, 23), minutes=rnd.uniform(0, 59))
+            t = max(livre, ini + timedelta(days=d, hours=rnd.uniform(6, 23), minutes=rnd.uniform(0, 59)))
             for _ in range(rnd.randint(*por_sessao)):
                 out.append(t)
                 t += timedelta(minutes=rnd.uniform(2.5, 4.5))
+            livre = t
     return sorted(out)
 
 
