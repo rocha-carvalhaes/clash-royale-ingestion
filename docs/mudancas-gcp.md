@@ -30,6 +30,25 @@ Os horários de IAM, APIs, bucket e segredo vêm do log de auditoria; os da VM, 
 - Decisão do usuário: **manter**.
 - Para remover: `gcloud projects remove-iam-policy-binding clash-royale-ingestion --member=serviceAccount:service-693997234864@gcp-sa-bigquerydatatransfer.iam.gserviceaccount.com --role=roles/bigquerydatatransfer.serviceAgent`
 
+## 2026-12-17 (disjuntor #63, semeadura de adversários #65, faixa pesado em 1 h #67)
+
+| Hora (UTC) | Mudança | Origem |
+|---|---|---|
+| ~03:15 | **Neon:** `sql/schema.sql` aplicado (colunas `publicar`, `origem`, `semear_adversarios`, `ultimo_confronto`, `motivo_saida` em `players_watchlist`); os 66 jogadores existentes ficaram com `publicar = true`. `sql/monitoring.sql` reaplicado | #65 |
+| ~03:18 | **VM:** `git pull` de `0bc050c` para `c29821f` (sem `pip install`: instalação editável de `src/`, sem dependência nova) | #63, #65, #67 |
+| ~03:19 | **Cron:** backup em `~/crontab.antes-2026-12-17.txt`; a linha `*/15` da coleta passa a usar `flock -n /tmp/clash-coleta.lock` | #65 |
+| ~03:19 | **`.env` da VM:** `API_OUTAGE_THRESHOLD=5`, `RUN_SLOW_SECONDS=720`, `TETO_ADVERSARIOS=1000`, `SEED_OPPONENTS=off` | #63, #65 |
+| 03:24 | **Semeadura inicial** (`semear_adversarios --origem <origem> --gravar`): 235 adversários inseridos com `publicar = false`; a origem foi marcada com `semear_adversarios = true` | #65 |
+| 04:07 | **`.env` da VM:** `SEED_OPPONENTS=on` (semeadura contínua ligada, depois da rodada das 04:00 conferida: 289 jogadores, 0 falhas, 113 s; bucket público sem objetos de adversários) | #65 |
+
+**Como investigar:** `SELECT publicar, is_active, count(*) FROM players_watchlist GROUP BY 1, 2;` (esperado: 66 públicos e os adversários privados); duração das rodadas em `run_log`; `gcloud storage ls gs://data-royale-public/jogador/ | wc -l` não pode crescer com a semeadura; `docs/investigar-falhas.md`.
+
+**Como desfazer:**
+- Código: na VM, `git checkout 0bc050c` (as colunas novas são aditivas e não atrapalham o código antigo).
+- Cron: `crontab ~/crontab.antes-2026-12-17.txt`.
+- Semeadura: `UPDATE players_watchlist SET is_active = false, motivo_saida = 'remocao' WHERE NOT publicar AND origem LIKE 'adversario:%';` (para apagar de vez: `DELETE` na mesma condição; o histórico no bronze permanece) e `UPDATE players_watchlist SET semear_adversarios = false;`.
+- Semeadura contínua: `SEED_OPPONENTS=off` no `.env` (ligado às 04:07).
+
 ## Se algo falhar
 **Sinais de falta de permissão:** erro 403 no log; `storage_error` em `fetch_log`; status diferente de `success` em `run_log` ou `publish_log`. O que usa a conta da VM só tem acesso aos dois buckets, então um recurso novo do GCP usado por ela falha até receber permissão própria.
 
