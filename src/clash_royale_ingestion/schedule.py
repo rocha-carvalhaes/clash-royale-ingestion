@@ -6,7 +6,7 @@ devolveu e a hora atual, e diz quando consultar de novo.
 Regra por faixa de atividade (simulada em tests/test_schedule.py contra fluxos reais e sintéticos):
 
   ativo      batalha nos últimos 7 dias            1 h
-  pesado     ≥ 40 batalhas por dia                 15 min
+  pesado     ≥ 40 batalhas por dia                 1 h (igual ao ativo: uma partida dura ~3 min, são ≤ 20 por hora e o log guarda 30)
   lacuna     log cheio e todas as batalhas novas   15 min, até 2 consultas seguidas sem lacuna
   dormente   sem batalha há mais de 7 dias         dobra a cada consulta (2, 4, 8, 16 e 24 h); batalha nova volta a 1 h
   falha      erro da API                           recua 15 min, 30 min e 1 h
@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 LOG_API = 30                          # batalhas que a API devolve por consulta
-PESADO_POR_DIA = 40                   # a partir daqui as sessões podem se sobrepor e passar das 30 numa hora
+PESADO_POR_DIA = 40                   # só dá nome à faixa no monitoramento; a cadência é a do ativo (a lacuna cobre o log estourado)
 DORMENTE_APOS = timedelta(days=7)
 INTERVALO_MIN = timedelta(minutes=15)
 INTERVALO_ATIVO = timedelta(hours=1)
@@ -122,7 +122,7 @@ def decidir(
         return Decisao(vencimento(agora, intervalo), intervalo, "dormente", False, nova)
 
     if ritmo_por_dia(tempos, agora) >= PESADO_POR_DIA:
-        faixa, intervalo = "pesado", INTERVALO_MIN
+        faixa, intervalo = "pesado", INTERVALO_ATIVO
     else:
         faixa, intervalo = ("novo" if primeira else "ativo"), INTERVALO_ATIVO
     return Decisao(vencimento(agora, intervalo), intervalo, faixa, False, replace(agenda, intervalo=intervalo, dormente_desde=None))
